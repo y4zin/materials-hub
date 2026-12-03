@@ -4,6 +4,7 @@ type LoginPayload = { username: string; password: string };
 type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; [key: string]: unknown };
 
 const TOKEN_KEY = 'materials-hub.api-token';
+const ACCOUNT_KEY = 'materials-hub.account';
 const API_BASE = String(import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
 
 function apiUrl(path: string) {
@@ -13,6 +14,13 @@ function apiUrl(path: string) {
 
 function currentToken() {
   try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+}
+
+export function rememberedAccount(): Account | null {
+  try {
+    const account = JSON.parse(window.localStorage.getItem(ACCOUNT_KEY) || 'null') as Account | null;
+    return account && typeof account.username === 'string' && typeof account.name === 'string' ? account : null;
+  } catch { return null; }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -104,11 +112,19 @@ export function attachmentUrl(file: { dataUrl?: string; objectKey?: string }) {
 export async function currentAccount(): Promise<{ account: Account | null; storage: string }> {
   if (!API_BASE) return { account: null, storage: 'local' };
   try {
-    return await request<{ account: Account | null; storage: string }>('/api/auth/me');
+    const result = await request<{ account: Account | null; storage: string }>('/api/auth/me');
+    try {
+      if (result.account) window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(result.account));
+      else window.localStorage.removeItem(ACCOUNT_KEY);
+    } catch { /* account cache is optional */ }
+    return result;
   } catch (error) {
     if (error instanceof Error && /جلسة|دخول|انتهت/i.test(error.message)) {
-      try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* optional storage */ }
+      try { window.localStorage.removeItem(TOKEN_KEY); window.localStorage.removeItem(ACCOUNT_KEY); } catch { /* optional storage */ }
+      throw error;
     }
+    const account = rememberedAccount();
+    if (account && currentToken()) return { account, storage: 'cloudflare-cached' };
     throw error;
   }
 }
@@ -120,6 +136,7 @@ export async function loginCloud(payload: LoginPayload) {
   try { window.localStorage.setItem(TOKEN_KEY, result.token); } catch {
     throw new Error('تعذر حفظ جلسة الدخول على هذا الجهاز. فعّل التخزين في المتصفح ثم أعد المحاولة.');
   }
+  try { window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(result.account)); } catch { /* account cache is optional */ }
   return { account: result.account };
 }
 
@@ -127,7 +144,7 @@ export async function logoutCloud() {
   try {
     if (currentToken()) await request<{ ok: true }>('/api/auth/logout', { method: 'POST' });
   } finally {
-    try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* optional storage */ }
+    try { window.localStorage.removeItem(TOKEN_KEY); window.localStorage.removeItem(ACCOUNT_KEY); } catch { /* optional storage */ }
   }
 }
 
