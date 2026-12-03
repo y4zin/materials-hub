@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { activateCloud, cloudState, currentAccount, loginCloud, logoutCloud, saveCloudState } from './cloud';
 
 type PostStatus = 'draft' | 'published' | 'archived' | 'deleted';
 type Participation = 'individual' | 'group';
@@ -40,7 +41,16 @@ const emptyDraft: EditorDraft = { title: '', subject: defaultSubjects[0].name, i
 function resetLegacyData() { if (window.localStorage.getItem(DATA_VERSION) !== '1') { [STORAGE.posts, STORAGE.notifications, STORAGE.account, STORAGE.session].forEach((key) => window.localStorage.removeItem(key)); window.localStorage.setItem(DATA_VERSION, '1'); } }
 function readStorage<T>(key: string, fallback: T): T { try { const raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; } }
 function writeStorage(key: string, value: unknown) { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is optional */ } }
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> { const response = await fetch(path, { ...options, credentials: 'include', headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } }); const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'تعذر الاتصال بخادم الموقع.'); return data as T; }
+async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const body = options.body ? JSON.parse(String(options.body)) : undefined;
+  if (path === '/api/auth/me') return await currentAccount() as T;
+  if (path === '/api/auth/logout') { await logoutCloud(); return { ok: true } as T; }
+  if (path === '/api/auth/activate') return await activateCloud(body) as T;
+  if (path === '/api/auth/login') return await loginCloud(body) as T;
+  if (path.startsWith('/api/state') && options.method === 'PUT') { await saveCloudState(body); return { ok: true } as T; }
+  if (path.startsWith('/api/state')) return await cloudState(path.includes('scope=admin')) as T;
+  throw new Error('مسار API غير معروف.');
+}
 async function persistSharedState(state: SharedState) { await apiRequest<{ ok: true }>('/api/state', { method: 'PUT', body: JSON.stringify(state) }); }
 function normalizeSubjects(): Subject[] { const removed = new Set(readStorage<string[]>(STORAGE.removedSubjects, [])); const saved = readStorage<unknown>(STORAGE.subjects, []); const converted = Array.isArray(saved) ? saved.map((item, index) => typeof item === 'string' ? { id: `custom-${index}`, name: item, instructor: '' } : item as Subject) : []; const extra = converted.filter((item) => !defaultSubjects.some((base) => base.name === item.name)); return [...defaultSubjects.filter((item) => !removed.has(item.id)), ...extra.filter((item) => !removed.has(item.id))]; }
 function formatDate(value: string, time = false) { if (!value) return 'غير محدد'; const date = new Date(value); if (Number.isNaN(date.getTime())) return 'غير محدد'; return new Intl.DateTimeFormat('ar-IQ', { timeZone: 'Asia/Baghdad', year: 'numeric', month: 'long', day: 'numeric', ...(time ? { hour: 'numeric', minute: '2-digit', hour12: true } : {}) }).format(date); }
