@@ -40,6 +40,29 @@ const emptyDraft: EditorDraft = { title: '', subject: defaultSubjects[0].name, i
 function readStorage<T>(key: string, fallback: T): T { try { const raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; } }
 function writeStorage(key: string, value: unknown) { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is optional */ } }
 async function persistSharedState(state: SharedState): Promise<SharedState> { return await saveCloudState(state) as SharedState; }
+function hasLegacyContent(state: SharedState) {
+  const hasCustomSubjects = state.subjects.length !== defaultSubjects.length || defaultSubjects.some((base) => {
+    const subject = state.subjects.find((item) => item.id === base.id);
+    return !subject || subject.name !== base.name || subject.instructor !== base.instructor;
+  }) || state.subjects.some((subject) => !defaultSubjects.some((base) => base.id === subject.id));
+  return state.posts.length > 0 || state.notifications.length > 0 || hasCustomSubjects;
+}
+function legacyMigration(remote: SharedState, legacy: SharedState): SharedState | null {
+  if (remote.posts.length > 0 || !hasLegacyContent(legacy)) return null;
+  const subjects = new Map(remote.subjects.map((subject) => [subject.id, subject]));
+  const defaults = new Map(defaultSubjects.map((subject) => [subject.id, subject]));
+  const localSubjects = new Map(legacy.subjects.map((subject) => [subject.id, subject]));
+  for (const [id, subject] of subjects) {
+    const base = defaults.get(id), local = localSubjects.get(id);
+    if (base && !local && subject.name === base.name && subject.instructor === base.instructor) subjects.delete(id);
+    else if (base && local && subject.name === base.name && subject.instructor === base.instructor
+      && (local.name !== base.name || local.instructor !== base.instructor)) subjects.set(id, local);
+  }
+  for (const subject of legacy.subjects) if (!subjects.has(subject.id)) subjects.set(subject.id, subject);
+  const notifications = new Map(remote.notifications.map((item) => [item.id, item]));
+  for (const item of legacy.notifications) if (!notifications.has(item.id)) notifications.set(item.id, item);
+  return { subjects: [...subjects.values()], posts: legacy.posts, notifications: [...notifications.values()] };
+}
 function cacheLocalState(state: SharedState) { writeStorage(STORAGE.subjects, state.subjects); writeStorage(STORAGE.posts, state.posts); writeStorage(STORAGE.notifications, state.notifications); }
 function normalizeSubjects(): Subject[] { const removed = new Set(readStorage<string[]>(STORAGE.removedSubjects, [])); const saved = readStorage<unknown>(STORAGE.subjects, []); const converted = Array.isArray(saved) ? saved.map((item, index) => typeof item === 'string' ? { id: `custom-${index}`, name: item, instructor: '' } : item as Subject) : []; const extra = converted.filter((item) => !defaultSubjects.some((base) => base.name === item.name)); return [...defaultSubjects.filter((item) => !removed.has(item.id)), ...extra.filter((item) => !removed.has(item.id))]; }
 function formatDate(value: string, time = false) { if (!value) return 'غير محدد'; const date = new Date(value); if (Number.isNaN(date.getTime())) return 'غير محدد'; return new Intl.DateTimeFormat('ar-IQ', { timeZone: 'Asia/Baghdad', year: 'numeric', month: 'long', day: 'numeric', ...(time ? { hour: 'numeric', minute: '2-digit', hour12: true } : {}) }).format(date); }
@@ -70,11 +93,15 @@ export default function App() {
         else setSession(null);
         let remote = await cloudState(Boolean(auth.account)) as SharedState;
         let migrationIssue = '';
-        if (auth.account && remote.posts.length === 0 && remote.subjects.length === 0) {
-          const legacy = legacyStateRef.current!;
-          const migrated = { subjects: legacy.subjects, posts: legacy.posts, notifications: legacy.notifications };
-          try { remote = await persistSharedState(migrated); }
-          catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; }
+        if (auth.account) {
+          const migrated = legacyMigration(remote, legacyStateRef.current!);
+          if (migrated) {
+            try { remote = await persistSharedState(migrated); }
+            catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; }
+          }
+          const synced = { ...remote, subjects: remote.subjects.length ? remote.subjects : defaultSubjects };
+          legacyStateRef.current = synced;
+          cacheLocalState(synced);
         }
         if (!active) return;
         setSubjects(remote.subjects.length ? remote.subjects : defaultSubjects);
@@ -100,14 +127,31 @@ export default function App() {
   }, [posts, session, viewFilter, mainSection, category, search, sort, tick]);
   const publishedCount = posts.filter((post) => post.status === 'published').length;
   function notify(message: string) { setToast(message); window.setTimeout(() => setToast(''), 3500); }
-  function syncSharedState(state: SharedState, success: string) { void persistSharedState(state).then((saved) => { setSubjects(saved.subjects); setPosts(saved.posts); setNotifications(saved.notifications); cacheLocalState(saved); setCloudIssue(''); notify(success); }).catch((error) => { cacheLocalState(state); const detail = error instanceof Error ? error.message : 'تعذر حفظ التغيير المشترك.'; setCloudIssue(`لم يُحفظ التغيير في قاعدة البيانات المشتركة: ${detail} تم الاحتفاظ بنسخة على هذا الجهاز فقط.`); notify('تعذر تأكيد الحفظ السحابي؛ بقيت نسخة محلية على هذا الجهاز.'); }); }
+  function syncSharedState(state: SharedState, success: string) { void persistSharedState(state).then((saved) => { setSubjects(saved.subjects); setPosts(saved.posts); setNotifications(saved.notifications); legacyStateRef.current = saved; cacheLocalState(saved); setCloudIssue(''); notify(success); }).catch((error) => { cacheLocalState(state); const detail = error instanceof Error ? error.message : 'تعذر حفظ التغيير المشترك.'; setCloudIssue(`لم يُحفظ التغيير في قاعدة البيانات المشتركة: ${detail} تم الاحتفاظ بنسخة على هذا الجهاز فقط.`); notify('تعذر تأكيد الحفظ السحابي؛ بقيت نسخة محلية على هذا الجهاز.'); }); }
   function savePost(draft: EditorDraft, status: PostStatus) { const chosenTitle = draft.publishMode === 'default' ? draft.title.trim() : (draft.shareTitle?.trim() || (draft.publishMode === 'image' ? 'صورة مرفقة' : 'رابط مرفق')); const safeDraft = { ...draft, title: chosenTitle, shareTitle: draft.shareTitle?.trim() || chosenTitle, description: draft.description.slice(0, 4000) }; const now = new Date().toISOString(); const post: Post = { ...safeDraft, id: editingPost?.id || crypto.randomUUID(), status, createdAt: editingPost?.createdAt || now, updatedAt: now }; const nextPosts = editingPost ? posts.map((item) => item.id === post.id ? post : item) : [post, ...posts]; const nextNotifications = [{ id: crypto.randomUUID(), title: status === 'published' ? 'نُشر تحديث جديد' : 'حُفظت مسودة', detail: `${post.subject} · ${post.title}`, status: 'saved' as const, createdAt: now, postId: post.id }, ...notifications]; setPosts(nextPosts); setNotifications(nextNotifications); setEditorOpen(false); setEditingPost(null); syncSharedState({ subjects, posts: nextPosts, notifications: nextNotifications }, status === 'published' ? 'نُشر المحتوى وحُفظ للجميع.' : 'حُفظت المسودة في قاعدة البيانات المشتركة.'); }
   function changeStatus(post: Post, status: PostStatus) { if (post.status === 'draft' && status === 'deleted') return notify('المسودة محفوظة دائمًا ولا يمكن حذفها.'); const nextPosts = posts.map((item) => item.id === post.id ? { ...item, status, updatedAt: new Date().toISOString() } : item); setPosts(nextPosts); syncSharedState({ subjects, posts: nextPosts, notifications }, status === 'archived' ? 'انتقل المنشور إلى الأرشيف العام.' : status === 'deleted' ? 'نُقل المنشور إلى المحذوفات.' : 'تمت استعادة المنشور وحفظه.'); }
   function updateSubject(id: string, name: string, instructor: string) { if (!name.trim()) return notify('اكتب اسم المادة.'); const nextSubjects = subjects.map((item) => item.id === id ? { ...item, name: name.trim(), instructor: instructor.trim() } : item); setSubjects(nextSubjects); syncSharedState({ subjects: nextSubjects, posts, notifications }, 'تم تعديل المادة والتدريسي وحفظ التغيير للجميع.'); }
   function deleteSubject(id: string) { const subject = subjects.find((item) => item.id === id); if (!subject) return; if (!window.confirm(`حذف مادة ${subject.name}؟`)) return; const nextSubjects = subjects.filter((item) => item.id !== id); setSubjects(nextSubjects); const removed = readStorage<string[]>(STORAGE.removedSubjects, []); writeStorage(STORAGE.removedSubjects, Array.from(new Set([...removed, id]))); syncSharedState({ subjects: nextSubjects, posts, notifications }, 'حُذفت المادة من دليل الدفعة المشترك.'); }
   function addSubject(name: string, instructor: string) { if (!name.trim()) return notify('اكتب اسم المادة.'); if (subjects.some((item) => item.name === name.trim())) return notify('المادة موجودة مسبقًا.'); const nextSubjects = [...subjects, { id: crypto.randomUUID(), name: name.trim(), instructor: instructor.trim() }]; setSubjects(nextSubjects); syncSharedState({ subjects: nextSubjects, posts, notifications }, 'أضيفت المادة إلى الدليل المشترك.'); }
   function backup() { const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), subjects, posts, notifications }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = `engineering-materials-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(url); notify('تم تنزيل النسخة الاحتياطية.'); }
-  async function loginRepresentative(payload: { username: string; password: string }) { const result = await loginCloud(payload); try { let remote = await cloudState(true) as SharedState, migrationIssue = ''; if (remote.posts.length === 0 && remote.subjects.length === 0) { const legacy = legacyStateRef.current!; const migrated = { subjects: legacy.subjects, posts: legacy.posts, notifications: legacy.notifications }; try { remote = await persistSharedState(migrated); } catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; } } setSubjects(remote.subjects); setPosts(remote.posts); setNotifications(remote.notifications); setSession(result.account); setCloudIssue(migrationIssue); setAuthOpen(false); notify(migrationIssue ? 'تم الدخول؛ راجع تنبيه المزامنة لإكمال نقل الملفات.' : 'تم الدخول دون بريد؛ البيانات الآن مشتركة بين زوار الموقع.'); } catch (error) { await logoutCloud().catch(() => undefined); throw error; } }
+  async function loginRepresentative(payload: { username: string; password: string }) {
+    const result = await loginCloud(payload);
+    try {
+      let remote = await cloudState(true) as SharedState;
+      let migrationIssue = '';
+      const migrated = legacyMigration(remote, legacyStateRef.current!);
+      if (migrated) {
+        try { remote = await persistSharedState(migrated); }
+        catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; }
+      }
+      const synced = { ...remote, subjects: remote.subjects.length ? remote.subjects : defaultSubjects };
+      legacyStateRef.current = synced;
+      cacheLocalState(synced);
+      setSubjects(synced.subjects); setPosts(synced.posts); setNotifications(synced.notifications);
+      setSession(result.account); setCloudIssue(migrationIssue); setAuthOpen(false);
+      notify(migrationIssue ? 'تم الدخول؛ راجع تنبيه المزامنة لإكمال نقل الملفات.' : 'تم الدخول دون بريد؛ البيانات الآن مشتركة بين زوار الموقع.');
+    } catch (error) { await logoutCloud().catch(() => undefined); throw error; }
+  }
   async function logoutRepresentative() { try { await logoutCloud(); } catch { /* remove local token even if the network is down */ } setSession(null); setPasswordOpen(false); notify('تم تسجيل الخروج.'); }
   async function updateRepresentativePassword(newPassword: string) { await changeCloudPassword(newPassword); await logoutCloud().catch(() => undefined); setSession(null); setPasswordOpen(false); notify('تغيرت كلمة المرور. سجّل الدخول مجددًا بالكلمة الجديدة.'); }
   function retryCloudSync() { if (!session) return notify('سجّل الدخول كممثل لإعادة محاولة حفظ المحتوى.'); syncSharedState({ subjects, posts, notifications }, 'اكتملت إعادة المزامنة مع قاعدة البيانات المشتركة.'); }
