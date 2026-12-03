@@ -121,6 +121,112 @@ async function validSession(request, env) {
   return Boolean(row);
 }
 
+async function cryptoKey(env) {
+  const secret = typeof env.TELEGRAM_SETTINGS_KEY === 'string' ? env.TELEGRAM_SETTINGS_KEY : '';
+  if (secret.length < 16) throw new HttpError(503, 'إعداد تشفير Telegram غير مهيأ على الخادم.');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+function base64Encode(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64Decode(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+async function encryptTelegramToken(env, token) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cryptoKey(env), new TextEncoder().encode(token));
+  const payload = new Uint8Array(iv.byteLength + encrypted.byteLength);
+  payload.set(iv, 0);
+  payload.set(new Uint8Array(encrypted), iv.byteLength);
+  return base64Encode(payload);
+}
+
+async function decryptTelegramToken(env, encrypted) {
+  const payload = base64Decode(encrypted);
+  if (payload.byteLength <= 12) throw new Error('Invalid encrypted Telegram token');
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: payload.slice(0, 12) }, await cryptoKey(env), payload.slice(12));
+  return new TextDecoder().decode(plain);
+}
+
+function telegramSettingsView(row) {
+  if (!row) return { configured: false, chatId: '', botTokenMasked: '' };
+  return { configured: true, chatId: row.chat_id, botTokenMasked: '••••••••' };
+}
+
+async function readTelegramSettings(env) {
+  return env.DB.prepare('SELECT bot_token_encrypted, chat_id FROM telegram_settings WHERE id = 1 LIMIT 1').first();
+}
+
+async function handleTelegramSettings(request, env) {
+  if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
+  if (request.method === 'GET') return json(telegramSettingsView(await readTelegramSettings(env)), 200, request);
+  const body = await readJson(request);
+  const chatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
+  const token = typeof body.botToken === 'string' ? body.botToken.trim() : '';
+  const clearToken = body.clearBotToken === true;
+  const current = await readTelegramSettings(env);
+  if (!chatId && !current) return errorResponse('أدخل يوزر المجموعة أو القناة.', 400, request);
+  if (chatId && chatId.length > 180) return errorResponse('يوزر المجموعة أو القناة طويل جدًا.', 400, request);
+  if (!current && !token) return errorResponse('أدخل توكن البوت.', 400, request);
+  if (clearToken && !token) return errorResponse('لا يمكن حذف توكن البوت دون إدخال توكن بديل.', 400, request);
+  const encryptedToken = token ? await encryptTelegramToken(env, token) : current?.bot_token_encrypted;
+  if (!encryptedToken) return errorResponse('توكن البوت غير مهيأ.', 400, request);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    'INSERT INTO telegram_settings (id, bot_token_encrypted, chat_id, updated_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET bot_token_encrypted = excluded.bot_token_encrypted, chat_id = excluded.chat_id, updated_at = excluded.updated_at',
+  ).bind(encryptedToken, chatId || current.chat_id, now).run();
+  return json({ ok: true, settings: telegramSettingsView({ chat_id: chatId || current.chat_id }) }, 200, request);
+}
+
+function escapeTelegramText(value) {
+  return String(value || '').replace(/[\\\r\n]+/g, ' ').trim();
+}
+
+function postLabel(post) {
+  return escapeTelegramText(post?.title || post?.shareTitle || post?.subject || 'منشور جديد');
+}
+
+function detectSiteChanges(previous, next) {
+  const changes = [];
+  const oldPosts = new Map((previous.posts || []).map((post) => [post?.id, post]));
+  for (const post of next.posts || []) {
+    if (!post?.id) continue;
+    const old = oldPosts.get(post.id);
+    if (!old && post.status === 'published') changes.push(`تم نشر «${postLabel(post)}»`);
+    else if (old && old.status !== 'published' && post.status === 'published') changes.push(`تم نشر «${postLabel(post)}»`);
+    else if (old && post.status === 'published' && old.updatedAt !== post.updatedAt) changes.push(`تم تعديل «${postLabel(post)}»`);
+    else if (old && old.status !== post.status && post.status === 'archived') changes.push(`تمت أرشفة «${postLabel(post)}»`);
+    else if (old && old.status !== post.status && post.status === 'deleted') changes.push(`تم حذف «${postLabel(post)}»`);
+  }
+  if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push('تم تعديل دليل المواد والتدريسيين');
+  return changes;
+}
+
+async function sendTelegramChanges(env, changes) {
+  if (!changes.length) return { sent: 0, configured: false };
+  const settings = await readTelegramSettings(env);
+  if (!settings) return { sent: 0, configured: false };
+  const token = await decryptTelegramToken(env, settings.bot_token_encrypted);
+  const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: settings.chat_id, text: changes.join('\n') }),
+  });
+  if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
+  const result = await response.json().catch(() => null);
+  if (!result?.ok) throw new Error('Telegram rejected the message');
+  return { sent: changes.length, configured: true };
+}
+
 async function readState(env) {
   const row = await env.DB.prepare('SELECT state_json FROM site_state WHERE id = 1 LIMIT 1').first();
   if (!row) return EMPTY_STATE;
@@ -370,6 +476,9 @@ async function route(request, env) {
   if (method === 'POST' && path === '/api/auth/change-password') {
     return handleChangePassword(request, env);
   }
+  if (path === '/api/telegram/settings' && (method === 'GET' || method === 'PUT')) {
+    return handleTelegramSettings(request, env);
+  }
   if (method === 'POST' && path === '/api/files') return handleFileUpload(request, env);
   if (path.startsWith('/api/files/')) {
     const key = path.slice('/api/files/'.length);
@@ -407,7 +516,13 @@ async function route(request, env) {
       'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
     ).bind(stateJson, now).run();
     await deleteUnusedFiles(env, previousState, storedState);
-    return json({ ok: true }, 200, request);
+    const changes = detectSiteChanges(previousState, storedState);
+    let telegram = { sent: 0, configured: false };
+    if (changes.length) {
+      try { telegram = await sendTelegramChanges(env, changes); }
+      catch { telegram = { sent: 0, configured: true, failed: true }; }
+    }
+    return json({ ok: true, telegram }, 200, request);
   }
   return errorResponse('المسار غير موجود.', 404, request);
 }

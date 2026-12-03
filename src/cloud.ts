@@ -1,6 +1,7 @@
 type CloudState = { subjects: unknown[]; posts: unknown[]; notifications: unknown[] };
 type Account = { username: string; name: string };
 type LoginPayload = { username: string; password: string };
+export type TelegramSettings = { configured: boolean; chatId: string; botTokenMasked: string };
 type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; [key: string]: unknown };
 
 const TOKEN_KEY = 'materials-hub.api-token';
@@ -151,6 +152,16 @@ export async function logoutCloud() {
 export async function changeCloudPassword(newPassword: string) {
   return request<{ ok: true }>('/api/auth/change-password', {
     method: 'POST', body: JSON.stringify({ newPassword }),
+  });
+}
+
+export async function telegramSettings() {
+  return request<TelegramSettings>('/api/telegram/settings');
+}
+
+export async function saveTelegramSettings(payload: { botToken: string; chatId: string }) {
+  return request<{ ok: true; settings: TelegramSettings }>('/api/telegram/settings', {
+    method: 'PUT', body: JSON.stringify(payload),
   });
 }
 

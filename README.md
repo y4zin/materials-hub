@@ -12,6 +12,8 @@
 
 يحتاج العامل سجل اعتماد واحدًا باسم المستخدم `MAE`، مع hash من نوع SHA-256 hex لكلمة مرور لا تقل عن 5 أحرف. لا تضع كلمة المرور أو hash في Git أو إعدادات Wrangler؛ تعليمات إدارة الاعتماد في README المجلد الفرعي.
 
+تتوفر إعدادات Telegram من زر **إعدادات البوت** بعد دخول الممثل. يُشفّر العامل توكن البوت قبل حفظه في D1 باستخدام سر Wrangler باسم `TELEGRAM_SETTINGS_KEY` (لا تضع هذا السر أو توكن البوت في Git). قبل أول استخدام طبّق `workers/materials-hub-api/migrations/0003_telegram_settings.sql` على D1 واضبط السر عبر `wrangler secret put TELEGRAM_SETTINGS_KEY`. يجب أن يكون البوت مشرفًا في المجموعة أو القناة.
+
 ## النشر
 
 العامل المستقل هو `materials-hub-api` على `https://materials-hub-api.goelmiller12.workers.dev`. تحقق من `GET /health` قبل بناء الواجهة. ملف GitHub Actions يبني الواجهة مستخدمًا هذا العنوان تلقائيًا، ويمكن تغيير متغير Actions `VITE_API_BASE` من **Settings → Secrets and variables → Actions → Variables** إذا تغيّر عنوان العامل. العنوان عام وليس سرًا؛ لا تضع كلمة المرور أو مفتاح Cloudflare في بناء الواجهة.

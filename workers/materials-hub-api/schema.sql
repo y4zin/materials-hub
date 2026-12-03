@@ -20,6 +20,13 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx
   ON admin_sessions (expires_at);
 
+CREATE TABLE IF NOT EXISTS telegram_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  bot_token_encrypted TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS site_files (
   file_id TEXT PRIMARY KEY CHECK (length(file_id) = 36),
   file_name TEXT NOT NULL,

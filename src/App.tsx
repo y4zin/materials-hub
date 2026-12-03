@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState } from './cloud';
+import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, saveTelegramSettings, telegramSettings } from './cloud';
 
 type PostStatus = 'draft' | 'published' | 'archived' | 'deleted';
 type Participation = 'individual' | 'group';
@@ -77,7 +77,7 @@ export default function App() {
   const [posts, setPosts] = useState<Post[]>(() => readStorage<Post[]>(STORAGE.posts, []));
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => readStorage<NotificationItem[]>(STORAGE.notifications, []));
   const [session, setSession] = useState<LocalAccount | null>(null);
-  const [authOpen, setAuthOpen] = useState(false), [passwordOpen, setPasswordOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false), [passwordOpen, setPasswordOpen] = useState(false), [telegramOpen, setTelegramOpen] = useState(false);
   const [cloudIssue, setCloudIssue] = useState('');
   const legacyStateRef = useRef<SharedState | null>(null);
   if (!legacyStateRef.current) legacyStateRef.current = { subjects: normalizeSubjects(), posts: readStorage<Post[]>(STORAGE.posts, []), notifications: readStorage<NotificationItem[]>(STORAGE.notifications, []) };
@@ -118,7 +118,7 @@ export default function App() {
     return () => { active = false; };
   }, []);
   useEffect(() => { const timer = window.setInterval(() => setTick(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { document.body.classList.toggle('modal-open', Boolean(selectedPost || editorOpen || authOpen)); return () => document.body.classList.remove('modal-open'); }, [selectedPost, editorOpen, authOpen]);
+  useEffect(() => { document.body.classList.toggle('modal-open', Boolean(selectedPost || editorOpen || authOpen || telegramOpen)); return () => document.body.classList.remove('modal-open'); }, [selectedPost, editorOpen, authOpen, telegramOpen]);
   const categories = useMemo(() => ['الكل', ...Array.from(new Set(posts.map((post) => post.category).filter(Boolean)))], [posts]);
   const visiblePosts = useMemo(() => {
     const q = search.trim().toLocaleLowerCase('ar'); const now = Date.now();
@@ -166,7 +166,7 @@ export default function App() {
   async function updateRepresentativePassword(newPassword: string) { await changeCloudPassword(newPassword); await logoutCloud().catch(() => undefined); setSession(null); setPasswordOpen(false); notify('تغيرت كلمة المرور. سجّل الدخول مجددًا بالكلمة الجديدة.'); }
   function retryCloudSync() { if (!session) return notify('سجّل الدخول كممثل لإعادة محاولة حفظ المحتوى.'); syncSharedState({ subjects, posts, notifications }, 'اكتملت إعادة المزامنة مع قاعدة البيانات المشتركة.'); }
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="#content"><LogoMark /><span className="brand-copy"><strong>هندسة المواد</strong><small>MATERIALS ENGINEERING</small></span></a><nav className="corner-nav" aria-label="أقسام الموقع"><button className={mainSection === 'home' ? 'active' : ''} onClick={() => setMainSection('home')}>الرئيسية</button><button className={mainSection === 'archive' ? 'active' : ''} onClick={() => setMainSection('archive')}>الأرشيف <b>{posts.filter((post) => post.status === 'archived').length}</b></button><button className={mainSection === 'updates' ? 'active' : ''} onClick={() => setMainSection('updates')}>التحديثات <b>{notifications.length}</b></button></nav><div className="topbar-meta"><span className="study-tag"><i />المرحلة الأولى</span>{session ? <><button className="user-chip" onClick={() => void logoutRepresentative()}><span className="avatar">{initials(session.name)}</span><span><b>{session.name}</b><small>تسجيل الخروج</small></span></button><button className="password-button" onClick={() => setPasswordOpen(true)}>تغيير كلمة المرور</button></> : <button className="login-button" onClick={() => setAuthOpen(true)}><span>↗</span> دخول الممثل</button>}</div></header>
+    <header className="topbar"><a className="brand" href="#content"><LogoMark /><span className="brand-copy"><strong>هندسة المواد</strong><small>MATERIALS ENGINEERING</small></span></a><nav className="corner-nav" aria-label="أقسام الموقع"><button className={mainSection === 'home' ? 'active' : ''} onClick={() => setMainSection('home')}>الرئيسية</button><button className={mainSection === 'archive' ? 'active' : ''} onClick={() => setMainSection('archive')}>الأرشيف <b>{posts.filter((post) => post.status === 'archived').length}</b></button><button className={mainSection === 'updates' ? 'active' : ''} onClick={() => setMainSection('updates')}>التحديثات <b>{notifications.length}</b></button></nav><div className="topbar-meta"><span className="study-tag"><i />المرحلة الأولى</span>{session ? <><button className="user-chip" onClick={() => void logoutRepresentative()}><span className="avatar">{initials(session.name)}</span><span><b>{session.name}</b><small>تسجيل الخروج</small></span></button><button className="password-button" onClick={() => setPasswordOpen(true)}>تغيير كلمة المرور</button><button className="password-button" onClick={() => setTelegramOpen(true)}>إعدادات البوت</button></> : <button className="login-button" onClick={() => setAuthOpen(true)}><span>↗</span> دخول الممثل</button>}</div></header>
     <main id="content" className="content-section compact-home">
       {cloudIssue && <div className="cloud-warning" role="alert"><b>تنبيه المزامنة</b><span>{cloudIssue}</span>{session && <button onClick={retryCloudSync}>إعادة المزامنة</button>}</div>}
       {mainSection === 'updates' && <StudentUpdates notifications={notifications} posts={posts} onOpen={(post) => setSelectedPost(post)} fullPage />}
@@ -178,7 +178,7 @@ export default function App() {
       {session && adminTab === 'subjects' && <SubjectsPanel subjects={subjects} onAdd={addSubject} onUpdate={updateSubject} onDelete={deleteSubject} />}{session && adminTab === 'notifications' && <NotificationsPanel notifications={notifications} />}
       </>}
     </main><footer><div className="brand footer-brand"><LogoMark /><span className="brand-copy"><strong>هندسة المواد</strong><small>الجامعة المستنصرية</small></span></div><span>معلومات واضحة للطلاب</span><span className="footer-year">2026</span></footer>
-    {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onLogin={loginRepresentative} />}{passwordOpen && <PasswordModal onClose={() => setPasswordOpen(false)} onSave={updateRepresentativePassword} />}{editorOpen && <EditorModal initial={editingPost || undefined} subjects={subjects} onClose={() => { setEditorOpen(false); setEditingPost(null); }} onSave={savePost} />}{selectedPost && <PostDetail post={selectedPost} onClose={() => setSelectedPost(null)} />}{toast && <div className="toast" role="status"><button onClick={() => setToast('')}>×</button>{toast}</div>}
+    {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onLogin={loginRepresentative} />}{passwordOpen && <PasswordModal onClose={() => setPasswordOpen(false)} onSave={updateRepresentativePassword} />} {telegramOpen && <TelegramSettingsModal onClose={() => setTelegramOpen(false)} onSaved={() => notify('تم حفظ إعدادات Telegram بأمان.')} />}{editorOpen && <EditorModal initial={editingPost || undefined} subjects={subjects} onClose={() => { setEditorOpen(false); setEditingPost(null); }} onSave={savePost} />}{selectedPost && <PostDetail post={selectedPost} onClose={() => setSelectedPost(null)} />}{toast && <div className="toast" role="status"><button onClick={() => setToast('')}>×</button>{toast}</div>}
   </div>;
 }
 
@@ -210,6 +210,18 @@ function AuthModal({ onClose, onLogin }: { onClose: () => void; onLogin: (payloa
   }
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><section className="auth-modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose}>×</button><div className="eyebrow dark"><span />دخول الممثل</div><h2>لوحة إدارة المحتوى</h2><p>الدخول بكلمة مرور فقط، دون تسجيل بريد أو رابط تأكيد. استخدم بيانات الدخول التي استلمتها من مسؤول الموقع.</p><form onSubmit={submit}><label>اسم المستخدم<input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} /></label><label>كلمة المرور<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>{error && <div className="inline-warning">{error}</div>}<button className="primary-button auth-submit" disabled={submitting}>{submitting ? 'جارٍ التحقق...' : 'دخول'} <b>↗</b></button></form></section></div>;
 }
+function TelegramSettingsModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [chatId, setChatId] = useState('');
+  const [botToken, setBotToken] = useState('');
+  const [masked, setMasked] = useState('');
+  const [configured, setConfigured] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => { void telegramSettings().then((settings) => { setChatId(settings.chatId); setMasked(settings.botTokenMasked); setConfigured(settings.configured); }).catch((reason) => setError(reason instanceof Error ? reason.message : 'تعذر تحميل إعدادات البوت.')); }, []);
+  async function submit(event: FormEvent) { event.preventDefault(); setError(''); if (!chatId.trim() || (!configured && !botToken.trim())) { setError('أدخل يوزر المجموعة أو القناة والتوكن.'); return; } setSubmitting(true); try { await saveTelegramSettings({ botToken: botToken.trim(), chatId: chatId.trim() }); onSaved(); onClose(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر حفظ الإعدادات.'); } finally { setSubmitting(false); } }
+  return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><section className="auth-modal telegram-settings-modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose}>×</button><div className="eyebrow dark"><span />إشعارات الموقع</div><h2>إعدادات Telegram</h2><p>بعد حفظ الإعدادات سيرسل الموقع إشعارًا تلقائيًا عند نشر أو تعديل منشور. لا يظهر التوكن للطلاب ولا يعود إلى الواجهة.</p><form onSubmit={submit}><label>توكن البوت<input type="password" autoComplete="new-password" value={botToken} onChange={(e) => setBotToken(e.target.value)} placeholder={configured ? `محفوظ ${masked} — اكتب توكنًا جديدًا للتغيير` : '123456789:AA...'} /></label><label>يوزر المجموعة أو القناة<input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="@group_username أو -100..." required /></label>{error && <div className="inline-warning">{error}</div>}<div className="security-hint">يجب أن يكون البوت مشرفًا في المجموعة أو القناة حتى يستطيع النشر.</div><button className="primary-button auth-submit" disabled={submitting}>{submitting ? 'جارٍ الحفظ...' : 'حفظ الإعدادات'} <b>↗</b></button></form></section></div>;
+}
+
 function PasswordModal({ onClose, onSave }: { onClose: () => void; onSave: (newPassword: string) => Promise<void> }) {
   const [newPassword, setNewPassword] = useState(''), [error, setError] = useState(''), [submitting, setSubmitting] = useState(false);
   async function submit(e: FormEvent) { e.preventDefault(); setError(''); if (newPassword.length < 5) return setError('كلمة المرور الجديدة يجب ألا تقل عن 5 أحرف.'); setSubmitting(true); try { await onSave(newPassword); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تغيير كلمة المرور.'); } finally { setSubmitting(false); } }
