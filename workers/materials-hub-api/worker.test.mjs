@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './index.js';
+
+const password = 'a'.repeat(64);
+const encoder = new TextEncoder();
+async function hash(value) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function makeEnv() {
+  const fileObjects = new Map();
+  const fileChunks = new Map();
+  const db = {
+    state: {
+      subjects: [{ id: 's1', name: 'فيزياء المواد', instructor: 'أستاذ' }],
+      posts: [
+        { id: 'p1', title: 'منشور عام', status: 'published' },
+        { id: 'p2', title: 'مسودة سرية', status: 'draft' },
+        { id: 'p3', title: 'أرشيف', status: 'archived' },
+      ],
+      notifications: [
+        { id: 'n1', title: 'تحديث عام', postId: 'p1' },
+        { id: 'n2', title: 'تحديث مسودة', postId: 'p2' },
+      ],
+    },
+    passwordHash: null,
+    sessions: new Map(),
+    fileObjects,
+    fileChunks,
+    prepare(sql) {
+      const db = this;
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() {
+          if (sql.includes('SELECT 1 AS ok')) return { ok: 1 };
+          if (sql.includes('SELECT state_json FROM site_state')) return { state_json: JSON.stringify(db.state) };
+          if (sql.includes('SELECT username, password_hash FROM admin_credentials')) return { username: 'representative', password_hash: db.passwordHash };
+          if (sql.includes('SELECT token_hash FROM admin_sessions')) return db.sessions.has(params[0]) && db.sessions.get(params[0]).expires_at > params[1] ? { token_hash: params[0] } : null;
+          if (sql.includes('SUM(size_bytes) FROM site_files')) return { total_bytes: [...db.fileObjects.values()].reduce((sum, file) => sum + file.size_bytes, 0) };
+          if (sql.includes('SELECT file_name, content_type, size_bytes FROM site_files')) return db.fileObjects.get(params[0]) || null;
+          return null;
+        },
+        async all() {
+          if (sql.includes('SELECT chunk_index, chunk_data FROM site_file_chunks')) {
+            return { results: [...db.fileChunks.entries()]
+              .filter(([compound]) => compound.startsWith(`${params[0]}:`))
+              .map(([compound, chunk_data]) => ({ chunk_index: Number(compound.split(':')[1]), chunk_data }))
+              .sort((a, b) => a.chunk_index - b.chunk_index) };
+          }
+          return { results: [] };
+        },
+        async run() {
+          if (sql.startsWith('INSERT INTO admin_sessions')) {
+            db.sessions.set(params[0], { expires_at: params[1], created_at: params[2] });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('DELETE FROM admin_sessions WHERE')) {
+            const deleted = db.sessions.delete(params[0]);
+            return { meta: { changes: deleted ? 1 : 0 } };
+          }
+          if (sql === 'DELETE FROM admin_sessions') {
+            const changes = db.sessions.size; db.sessions.clear(); return { meta: { changes } };
+          }
+          if (sql.startsWith('UPDATE admin_credentials')) {
+            db.passwordHash = params[0]; return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('INSERT INTO site_state')) {
+            db.state = JSON.parse(params[0]); return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('INSERT INTO site_files')) {
+            db.fileObjects.set(params[0], { file_name: params[1], content_type: params[2], size_bytes: params[3], created_at: params[4] });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('INSERT INTO site_file_chunks')) {
+            db.fileChunks.set(`${params[0]}:${params[1]}`, Array.from(new Uint8Array(params[2])));
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('DELETE FROM site_file_chunks')) {
+            for (const key of db.fileChunks.keys()) if (key.startsWith(`${params[0]}:`)) db.fileChunks.delete(key);
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('DELETE FROM site_files')) {
+            const deleted = db.fileObjects.delete(params[0]);
+            return { meta: { changes: deleted ? 1 : 0 } };
+          }
+          throw new Error(`Unmocked SQL: ${sql}`);
+        },
+      };
+    },
+    async batch(statements) {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    },
+  };
+  return { DB: db };
+}
+
+function req(path, { method = 'GET', body, token, origin = 'https://y4zin.github.io' } = {}) {
+  const headers = new Headers({ Origin: origin });
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return new Request(`https://worker.example${path}`, {
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+function rawReq(path, { method = 'GET', body, token, origin = 'https://y4zin.github.io', contentType, fileName } = {}) {
+  const headers = new Headers({ Origin: origin });
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (contentType) headers.set('Content-Type', contentType);
+  if (fileName) headers.set('X-File-Name', encodeURIComponent(fileName));
+  return new Request(`https://worker.example${path}`, { method, headers, ...(body !== undefined ? { body } : {}) });
+}
+
+async function json(response) { return response.json(); }
+async function login(env) {
+  const response = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password } }), env);
+  return (await json(response)).token;
+}
+
+test('health and public reads work; drafts stay private', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const health = await worker.fetch(req('/health'), env);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await json(health), { status: 'ok' });
+  const response = await worker.fetch(req('/api/state'), env);
+  const state = await json(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(state.posts.map((post) => post.id), ['p1', 'p3']);
+  assert.deepEqual(state.notifications.map((item) => item.id), ['n1']);
+});
+
+test('admin reads and writes require a password-created session', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  assert.equal((await worker.fetch(req('/api/state?scope=admin'), env)).status, 401);
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', body: env.DB.state }), env)).status, 401);
+  const invalid = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password: 'wrong'.repeat(10) } }), env);
+  assert.equal(invalid.status, 401);
+  const token = await login(env);
+  assert.match(token, /^[a-f0-9]{64}$/);
+  const admin = await worker.fetch(req('/api/state?scope=admin', { token }), env);
+  assert.equal((await json(admin)).posts.length, 3);
+  const next = { subjects: [], posts: [{ id: 'p4', status: 'draft' }], notifications: [] };
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', body: next, token }), env)).status, 200);
+  const publicRead = await worker.fetch(req('/api/state'), env);
+  assert.deepEqual((await json(publicRead)).posts, []);
+});
+
+test('password change invalidates old sessions; CORS rejects unknown origins', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const token = await login(env);
+  const changed = 'b'.repeat(64);
+  const response = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { newPassword: changed }, token }), env);
+  assert.equal(response.status, 200);
+  assert.equal((await json(await worker.fetch(req('/api/auth/me', { token }), env))).account, null);
+  const newLogin = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password: changed } }), env);
+  assert.equal(newLogin.status, 200);
+  const blocked = await worker.fetch(req('/api/state', { origin: 'https://attacker.example' }), env);
+  assert.equal(blocked.status, 403);
+});
+
+test('files are chunked in D1, and draft attachments stay private', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const token = await login(env);
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const denied = await worker.fetch(rawReq('/api/files', { method: 'POST', body: bytes, contentType: 'image/png', fileName: 'photo.png' }), env);
+  assert.equal(denied.status, 401);
+  const upload = await worker.fetch(rawReq('/api/files', { method: 'POST', token, body: bytes, contentType: 'image/png', fileName: 'photo.png' }), env);
+  assert.equal(upload.status, 201);
+  const { key } = await json(upload);
+  assert.match(key, /^[a-f0-9-]{36}$/i);
+  assert.equal(env.DB.fileObjects.has(key), true);
+  assert.equal((await worker.fetch(rawReq(`/api/files/${key}`), env)).status, 404);
+
+  const state = {
+    subjects: [],
+    posts: [
+      { id: 'public', status: 'published', attachments: [{ objectKey: key, name: 'photo.png', type: 'image/png' }] },
+      { id: 'draft', status: 'draft', attachments: [] },
+    ],
+    notifications: [],
+  };
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
+  const publicFile = await worker.fetch(rawReq(`/api/files/${key}`), env);
+  assert.equal(publicFile.status, 200);
+  assert.equal(publicFile.headers.get('Content-Type'), 'image/png');
+  assert.equal(publicFile.headers.get('Content-Disposition').startsWith('inline;'), true);
+  assert.deepEqual(new Uint8Array(await publicFile.arrayBuffer()), bytes);
+
+  const otherBytes = new Uint8Array([9, 8, 7]);
+  const draftUpload = await worker.fetch(rawReq('/api/files', { method: 'POST', token, body: otherBytes, contentType: 'application/pdf', fileName: 'secret.pdf' }), env);
+  const { key: draftKey } = await json(draftUpload);
+  state.posts[1].attachments = [{ objectKey: draftKey, name: 'secret.pdf', type: 'application/pdf' }];
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
+  assert.equal((await worker.fetch(rawReq(`/api/files/${draftKey}`), env)).status, 404);
+  const adminFile = await worker.fetch(rawReq(`/api/files/${draftKey}`, { token }), env);
+  assert.equal(adminFile.status, 200);
+  assert.equal(adminFile.headers.get('Cache-Control'), 'private, no-store');
+
+  state.posts = [state.posts[1]];
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
+  assert.equal(env.DB.fileObjects.has(key), false);
+  state.posts = [];
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
+  assert.equal(env.DB.fileObjects.size, 0);
+  assert.equal(env.DB.fileChunks.size, 0);
+});

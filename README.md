@@ -1,28 +1,22 @@
 # هندسة المواد — Materials Hub
 
-موقع عربي RTL لطلاب قسم هندسة المواد وممثل الدفعة. الواجهة تُبنى وتُنشر عبر GitHub Pages، بينما تحفظ المنشورات والمواد والتحديثات في Supabase حتى تظهر التغييرات لجميع الزوار.
+موقع عربي RTL لطلاب قسم هندسة المواد وممثل الدفعة. تُبنى الواجهة عبر GitHub Pages، وتُخزّن الحالة المشتركة والملفات في قاعدة D1 مستقلة عبر Cloudflare Worker. دخول الممثل باسم مستخدم وكلمة مرور فقط، بلا تسجيل بريد أو روابط تأكيد. لا تُستخدم موارد Supabase في مسار التطبيق الحالي.
 
-## إعداد Supabase
+## التخزين المشترك
 
-1. افتح Supabase SQL Editor.
-2. انسخ محتوى [`supabase/schema.sql`](supabase/schema.sql) والصقه ثم اضغط Run.
-3. من Authentication فعّل Email provider.
-4. أنشئ حساب ممثل الدفعة من زر «دخول الممثل» في الموقع بعد النشر.
+توجد ملفات العامل ومخطط قاعدة البيانات في [`workers/materials-hub-api`](workers/materials-hub-api). يتيح العامل القراءة العامة للمواد والمنشورات المنشورة والأرشيف فقط، ويحمي إدارة المسودات والمواد والتحديثات ورفع الملفات بجلسة ممثل.
 
-استخدم فقط **Publishable key / anon public** في بناء الواجهة. لا تستخدم `sb_secret...` أو `service_role` في GitHub Pages أو المتصفح.
+تُخزّن المرفقات في جداول D1 منفصلة، مقسمة إلى أجزاء BLOB حجم كل منها 512 KiB، بدل وضعها داخل صف الحالة. هذا يتجنب حد Cloudflare D1 البالغ 2 MB لكل صف، وتُفرض حدود تطبيقية قدرها 10 MiB لكل ملف و400 MiB إجمالًا للمرفقات. لا يتطلب هذا التصميم تفعيل R2 أو خدمة مدفوعة إضافية. راجع [حدود Cloudflare D1](https://developers.cloudflare.com/d1/platform/limits/) و[تسعير Cloudflare D1](https://developers.cloudflare.com/d1/platform/pricing/)؛ حدود الحصة المجانية تخص الحساب ويمكن أن تتغير.
 
-## إعداد GitHub Pages
+عند إنشاء بيئة جديدة، أنشئ قاعدة D1، وطبّق `workers/materials-hub-api/schema.sql`، واربطها باسم `DB` في ملف Wrangler. لقاعدة المشروع الموجودة، شُغّلت migration `workers/materials-hub-api/migrations/0002_file_storage.sql` لإنشاء جداول الملفات دون حذف الحالة الحالية. معرّف قاعدة D1 الفعلية موجود في `workers/materials-hub-api/wrangler.jsonc`.
 
-المستودع: <https://github.com/y4zin/materials-hub>
+يحتاج العامل سجل اعتماد واحدًا باسم المستخدم `representative`، مع hash من نوع SHA-256 hex لكلمة مرور عشوائية لا تقل عن 32 حرفًا. لا تضع كلمة المرور أو hash في Git أو إعدادات Wrangler؛ تعليمات إدارة الاعتماد في README المجلد الفرعي.
 
-أضف في **Settings → Secrets and variables → Actions → New repository secret**:
+## النشر
 
-- `SUPABASE_URL` = رابط المشروع، مثل `https://gqqfygpouycpoixnooxk.supabase.co`
-- `SUPABASE_ANON_KEY` = المفتاح الموجود في قسم **Publishable keys** ويبدأ عادةً بـ `sb_publishable...`
+العامل المستقل هو `materials-hub-api` على `https://materials-hub-api.goelmiller12.workers.dev`. تحقق من `GET /health` قبل بناء الواجهة. ملف GitHub Actions يبني الواجهة مستخدمًا هذا العنوان تلقائيًا، ويمكن تغيير متغير Actions `VITE_API_BASE` من **Settings → Secrets and variables → Actions → Variables** إذا تغيّر عنوان العامل. العنوان عام وليس سرًا؛ لا تضع كلمة المرور أو مفتاح Cloudflare في بناء الواجهة.
 
-بعد حفظ المفتاحين، شغّل workflow باسم **Deploy to GitHub Pages** من تبويب Actions أو ادفع commit جديدًا. رابط الموقع سيكون:
-
-<https://y4zin.github.io/materials-hub/>
+رابط الموقع الأساسي يبقى <https://y4zin.github.io/materials-hub/>. نشر الواجهة لا يغيّر مشروع Supabase القديم أو حسابًا آخر؛ اتصال الموقع يتم فقط بالعامل وقاعدة D1 المخصصين لهذا التطبيق.
 
 ## التشغيل المحلي
 
@@ -31,11 +25,12 @@ npm ci
 npm run dev
 ```
 
-لإنشاء نسخة الإنتاج محليًا:
+أنشئ `.env.local` من `.env.example` وضع `VITE_API_BASE` على عنوان Worker المنشور أو خادم Wrangler المحلي (`http://localhost:8787`). يسمح العامل محليًا بأصل `http://localhost:3000`.
 
 ```bash
+npm run test:worker
 npm run build
-npm run start
+npm run preview
 ```
 
-المسار `src/cloud.ts` يستخدم Supabase مباشرة من المتصفح، مع fallback محلي عند عدم توفر متغيرات البيئة. صلاحية القراءة العامة محكومة بسياسة SQL، بينما الكتابة تتطلب مستخدمًا مسجلًا في Supabase Auth.
+إذا كانت بيانات محلية قديمة على جهاز الممثل وقاعدة D1 فارغة، يستورد أول دخول ناجح الحالة المحلية إلى المخزن المشترك. لا تُستبدل حالة D1 إن كانت تحتوي محتوى. عند فشل الاتصال أو الحفظ، تعرض الواجهة تحذيرًا واضحًا وتحتفظ بنسخة محلية غير مؤكدة؛ يمكن للممثل إعادة محاولة المزامنة.

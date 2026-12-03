@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "materials-hub-api",
+  "main": "index.js",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "materials-hub-db",
+      "database_id": "395af0aa-88c2-492a-8688-188bfaba57b5"
+    }
+  ]
+}

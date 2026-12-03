@@ -1,55 +1,140 @@
-import { supabase, configured } from './supabase';
-
 type CloudState = { subjects: unknown[]; posts: unknown[]; notifications: unknown[] };
-type Account = { email: string; name: string; password?: string };
+type Account = { username: string; name: string };
+type LoginPayload = { username: string; password: string };
+type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; [key: string]: unknown };
 
-const stateDefaults: CloudState = { subjects: [], posts: [], notifications: [] };
+const TOKEN_KEY = 'materials-hub.api-token';
+const API_BASE = String(import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
 
-function requireSupabase() {
-  if (!supabase) throw new Error('لم يتم إعداد Supabase بعد. أضف VITE_SUPABASE_URL وVITE_SUPABASE_ANON_KEY إلى GitHub Secrets.');
-  return supabase;
+function apiUrl(path: string) {
+  if (!API_BASE) throw new Error('المزامنة السحابية غير مهيأة لهذا الإصدار.');
+  return `${API_BASE}${path}`;
+}
+
+function currentToken() {
+  try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const token = currentToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(path), { ...init, headers, cache: 'no-store' });
+  } catch {
+    throw new Error('تعذر الاتصال بخادم المنشورات. تحقق من الإنترنت ثم أعد المحاولة.');
+  }
+  const payload = await response.json().catch(() => ({})) as { error?: string; code?: string } & T;
+  if (!response.ok) throw new Error(payload.error || `تعذر إكمال الطلب (HTTP ${response.status}).`);
+  return payload;
 }
 
 export async function cloudState(admin = false): Promise<CloudState> {
-  const client = requireSupabase();
-  const { data, error } = await client.from('materials_hub_state').select('subjects, posts, notifications').eq('id', 1).maybeSingle();
-  if (error) throw error;
-  const state = data || stateDefaults;
-  if (admin) return state;
-  const posts = Array.isArray(state.posts) ? state.posts.filter((post: any) => post?.status === 'published' || post?.status === 'archived') : [];
-  const ids = new Set(posts.map((post: any) => post.id));
-  return { subjects: Array.isArray(state.subjects) ? state.subjects : [], posts, notifications: Array.isArray(state.notifications) ? state.notifications.filter((item: any) => item?.postId && ids.has(item.postId)) : [] };
+  return request<CloudState>(`/api/state${admin ? '?scope=admin' : ''}`);
 }
 
-export async function saveCloudState(state: CloudState) {
-  const client = requireSupabase();
-  const { error } = await client.from('materials_hub_state').upsert({ id: 1, subjects: state.subjects, posts: state.posts, notifications: state.notifications }, { onConflict: 'id' });
-  if (error) throw error;
+async function uploadAttachment(attachment: CloudAttachment): Promise<string> {
+  if (!attachment.dataUrl) throw new Error('بيانات الملف غير موجودة.');
+  const blob = await fetch(attachment.dataUrl).then((response) => response.blob());
+  if (blob.size > 10 * 1024 * 1024) throw new Error(`الملف «${attachment.name || ''}» أكبر من الحد المسموح (10 ميغابايت).`);
+  const result = await request<{ key: string }>('/api/files', {
+    method: 'POST',
+    headers: {
+      'Content-Type': attachment.type || blob.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(attachment.name || 'attachment'),
+    },
+    body: blob,
+  });
+  return result.key;
+}
+
+async function removeUploadedFile(key: string) {
+  await request<{ ok: true }>(`/api/files/${encodeURIComponent(key)}`, { method: 'DELETE' });
+}
+
+async function performSaveCloudState(state: CloudState): Promise<CloudState> {
+  const uploaded: string[] = [];
+  try {
+    const posts = [];
+    for (const rawPost of state.posts) {
+      if (!rawPost || typeof rawPost !== 'object') { posts.push(rawPost); continue; }
+      const post = rawPost as Record<string, unknown>;
+      const attachments = Array.isArray(post.attachments) ? post.attachments : null;
+      if (!attachments) { posts.push(rawPost); continue; }
+      const normalizedAttachments: CloudAttachment[] = [];
+      for (const rawAttachment of attachments) {
+        if (!rawAttachment || typeof rawAttachment !== 'object') { normalizedAttachments.push(rawAttachment as CloudAttachment); continue; }
+        const attachment = rawAttachment as CloudAttachment;
+        if (attachment.dataUrl && !attachment.objectKey) {
+          const key = await uploadAttachment(attachment);
+          uploaded.push(key);
+          const normalized = { ...attachment, objectKey: key };
+          delete normalized.dataUrl;
+          normalizedAttachments.push(normalized);
+        } else {
+          const normalized = { ...attachment };
+          delete normalized.dataUrl;
+          normalizedAttachments.push(normalized);
+        }
+      }
+      posts.push({ ...post, attachments: normalizedAttachments });
+    }
+    const normalizedState: CloudState = { ...state, posts };
+    await request<{ ok: true }>('/api/state', { method: 'PUT', body: JSON.stringify(normalizedState) });
+    return normalizedState;
+  } catch (error) {
+    await Promise.all(uploaded.map((key) => removeUploadedFile(key).catch(() => undefined)));
+    throw error;
+  }
+}
+
+let saveQueue: Promise<void> = Promise.resolve();
+export function saveCloudState(state: CloudState): Promise<CloudState> {
+  const operation = saveQueue.then(() => performSaveCloudState(state));
+  saveQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+export function attachmentUrl(file: { dataUrl?: string; objectKey?: string }) {
+  return file.dataUrl || (file.objectKey ? apiUrl(`/api/files/${encodeURIComponent(file.objectKey)}`) : '');
 }
 
 export async function currentAccount(): Promise<{ account: Account | null; storage: string }> {
-  if (!configured) return { account: null, storage: 'local' };
-  const client = requireSupabase();
-  const { data } = await client.auth.getUser();
-  return { account: data.user ? { email: data.user.email || '', name: String(data.user.user_metadata?.name || 'ممثل الدفعة') } : null, storage: 'supabase' };
+  if (!API_BASE) return { account: null, storage: 'local' };
+  try {
+    return await request<{ account: Account | null; storage: string }>('/api/auth/me');
+  } catch (error) {
+    if (error instanceof Error && /جلسة|دخول|انتهت/i.test(error.message)) {
+      try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* optional storage */ }
+    }
+    throw error;
+  }
 }
 
-export async function activateCloud(payload: { email: string; password: string; name: string }, _code?: string) {
-  const client = requireSupabase();
-  const { data, error } = await client.auth.signUp({ email: payload.email, password: payload.password, options: { data: { name: payload.name || 'ممثل الدفعة' } } });
-  if (error) throw error;
-  if (!data.user) throw new Error('تعذر إنشاء الحساب. تحقق من إعدادات Email Auth في Supabase.');
-  if (!data.session) throw new Error('تم إنشاء الحساب. افتح رسالة البريد لتأكيد الحساب ثم سجّل الدخول.');
-  return { account: { email: data.user.email || payload.email, name: payload.name || 'ممثل الدفعة' } };
+export async function loginCloud(payload: LoginPayload) {
+  const result = await request<{ account: Account; token: string }>('/api/auth/login', {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+  try { window.localStorage.setItem(TOKEN_KEY, result.token); } catch {
+    throw new Error('تعذر حفظ جلسة الدخول على هذا الجهاز. فعّل التخزين في المتصفح ثم أعد المحاولة.');
+  }
+  return { account: result.account };
 }
 
-export async function loginCloud(payload: { email: string; password: string }) {
-  const client = requireSupabase();
-  const { data, error } = await client.auth.signInWithPassword(payload);
-  if (error) throw error;
-  return { account: { email: data.user.email || payload.email, name: String(data.user.user_metadata?.name || 'ممثل الدفعة') } };
+export async function logoutCloud() {
+  try {
+    if (currentToken()) await request<{ ok: true }>('/api/auth/logout', { method: 'POST' });
+  } finally {
+    try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* optional storage */ }
+  }
 }
 
-export async function logoutCloud() { if (supabase) await supabase.auth.signOut(); }
+export async function changeCloudPassword(newPassword: string) {
+  return request<{ ok: true }>('/api/auth/change-password', {
+    method: 'POST', body: JSON.stringify({ newPassword }),
+  });
+}
 
-export { configured };
+export const configured = Boolean(API_BASE);
