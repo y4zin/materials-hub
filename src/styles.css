@@ -77,3 +77,4 @@ body{background:var(--v2-bg);color:var(--v2-text)}.app-shell{max-width:none;back
 @media(max-width:620px){.subject-picker-menu{max-height:min(270px,44vh);padding:6px;border-radius:13px}.subject-picker-option{padding:8px}.bookmark-filter{padding-inline:9px!important}.post-actions{gap:12px}.post-actions button{font-size:9px}}
 
 .telegram-settings-modal{max-width:520px}.telegram-settings-modal .security-hint{margin:12px 0;color:var(--v2-muted);font-size:10px;line-height:1.7}
+.telegram-saved-box{display:grid;gap:7px;background:#eef4ff;border:1px solid #d6e0f7;border-radius:10px;padding:14px;margin:16px 0;color:var(--v2-text)}.telegram-saved-box span{direction:ltr;text-align:left;color:var(--v2-muted);font-size:11px;overflow-wrap:anywhere}

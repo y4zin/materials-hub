@@ -166,15 +166,26 @@ async function readTelegramSettings(env) {
   return env.DB.prepare('SELECT bot_token_encrypted, chat_id FROM telegram_settings WHERE id = 1 LIMIT 1').first();
 }
 
+function normalizeTelegramChatId(value) {
+  const input = String(value || '').trim();
+  const publicMatch = input.match(/^https?:\/\/t\.me\/(?:s\/)?([A-Za-z0-9_]{5,})\/?(?:\?.*)?$/i);
+  if (publicMatch) return `@${publicMatch[1]}`;
+  const privateMatch = input.match(/^https?:\/\/t\.me\/c\/(\d+)(?:\/\d+)?\/?(?:\?.*)?$/i);
+  if (privateMatch) return `-100${privateMatch[1]}`;
+  return input;
+}
+
 async function handleTelegramSettings(request, env) {
   if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
   if (request.method === 'GET') return json(telegramSettingsView(await readTelegramSettings(env)), 200, request);
   const body = await readJson(request);
-  const chatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
+  const rawChatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
+  const chatId = normalizeTelegramChatId(rawChatId);
   const token = typeof body.botToken === 'string' ? body.botToken.trim() : '';
   const clearToken = body.clearBotToken === true;
   const current = await readTelegramSettings(env);
-  if (!chatId && !current) return errorResponse('أدخل يوزر المجموعة أو القناة.', 400, request);
+  if (!chatId && !current) return errorResponse('أدخل رابط أو يوزر المجموعة أو القناة.', 400, request);
+  if (/^https?:\/\/t\.me\/(?:\+|joinchat\/)/i.test(rawChatId)) return errorResponse('رابط الدعوة الخاص لا يكشف معرف القناة للبوت. استخدم المعرّف الرقمي الذي يبدأ بـ -100.', 400, request);
   if (chatId && chatId.length > 180) return errorResponse('يوزر المجموعة أو القناة طويل جدًا.', 400, request);
   if (!current && !token) return errorResponse('أدخل توكن البوت.', 400, request);
   if (clearToken && !token) return errorResponse('لا يمكن حذف توكن البوت دون إدخال توكن بديل.', 400, request);
