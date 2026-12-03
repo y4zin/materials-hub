@@ -10,7 +10,7 @@
 
 عند إنشاء بيئة جديدة، أنشئ قاعدة D1، وطبّق `workers/materials-hub-api/schema.sql`، واربطها باسم `DB` في ملف Wrangler. لقاعدة المشروع الموجودة، شُغّلت migration `workers/materials-hub-api/migrations/0002_file_storage.sql` لإنشاء جداول الملفات دون حذف الحالة الحالية. معرّف قاعدة D1 الفعلية موجود في `workers/materials-hub-api/wrangler.jsonc`.
 
-يحتاج العامل سجل اعتماد واحدًا باسم المستخدم `representative`، مع hash من نوع SHA-256 hex لكلمة مرور عشوائية لا تقل عن 32 حرفًا. لا تضع كلمة المرور أو hash في Git أو إعدادات Wrangler؛ تعليمات إدارة الاعتماد في README المجلد الفرعي.
+يحتاج العامل سجل اعتماد واحدًا باسم المستخدم `MAE`، مع hash من نوع SHA-256 hex لكلمة مرور لا تقل عن 5 أحرف. لا تضع كلمة المرور أو hash في Git أو إعدادات Wrangler؛ تعليمات إدارة الاعتماد في README المجلد الفرعي.
 
 ## النشر
 

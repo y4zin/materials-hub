@@ -26,6 +26,7 @@ function makeEnv() {
       ],
     },
     passwordHash: null,
+    username: 'MAE',
     sessions: new Map(),
     fileObjects,
     fileChunks,
@@ -37,7 +38,7 @@ function makeEnv() {
         async first() {
           if (sql.includes('SELECT 1 AS ok')) return { ok: 1 };
           if (sql.includes('SELECT state_json FROM site_state')) return { state_json: JSON.stringify(db.state) };
-          if (sql.includes('SELECT username, password_hash FROM admin_credentials')) return { username: 'representative', password_hash: db.passwordHash };
+          if (sql.includes('SELECT username, password_hash FROM admin_credentials')) return { username: db.username, password_hash: db.passwordHash };
           if (sql.includes('SELECT token_hash FROM admin_sessions')) return db.sessions.has(params[0]) && db.sessions.get(params[0]).expires_at > params[1] ? { token_hash: params[0] } : null;
           if (sql.includes('SUM(size_bytes) FROM site_files')) return { total_bytes: [...db.fileObjects.values()].reduce((sum, file) => sum + file.size_bytes, 0) };
           if (sql.includes('SELECT file_name, content_type, size_bytes FROM site_files')) return db.fileObjects.get(params[0]) || null;
@@ -65,6 +66,7 @@ function makeEnv() {
             const changes = db.sessions.size; db.sessions.clear(); return { meta: { changes } };
           }
           if (sql.startsWith('UPDATE admin_credentials')) {
+            if (params[2] !== db.username) return { meta: { changes: 0 } };
             db.passwordHash = params[0]; return { meta: { changes: 1 } };
           }
           if (sql.startsWith('INSERT INTO site_state')) {
@@ -120,7 +122,7 @@ function rawReq(path, { method = 'GET', body, token, origin = 'https://y4zin.git
 
 async function json(response) { return response.json(); }
 async function login(env) {
-  const response = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password } }), env);
+  const response = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'MAE', password } }), env);
   return (await json(response)).token;
 }
 
@@ -140,7 +142,7 @@ test('admin reads and writes require a password-created session', async () => {
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
   assert.equal((await worker.fetch(req('/api/state?scope=admin'), env)).status, 401);
   assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', body: env.DB.state }), env)).status, 401);
-  const invalid = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password: 'wrong'.repeat(10) } }), env);
+  const invalid = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'MAE', password: 'wrong'.repeat(10) } }), env);
   assert.equal(invalid.status, 401);
   const token = await login(env);
   assert.match(token, /^[a-f0-9]{64}$/);
@@ -155,12 +157,15 @@ test('admin reads and writes require a password-created session', async () => {
 test('password change invalidates old sessions; CORS rejects unknown origins', async () => {
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
   const token = await login(env);
-  const changed = 'b'.repeat(64);
+  const tooShort = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { newPassword: 'ABCD' }, token }), env);
+  assert.equal(tooShort.status, 400);
+  const changed = 'TOTME';
   const response = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { newPassword: changed }, token }), env);
   assert.equal(response.status, 200);
   assert.equal((await json(await worker.fetch(req('/api/auth/me', { token }), env))).account, null);
-  const newLogin = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'representative', password: changed } }), env);
+  const newLogin = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'MAE', password: changed } }), env);
   assert.equal(newLogin.status, 200);
+  assert.equal((await json(newLogin)).account.username, 'MAE');
   const blocked = await worker.fetch(req('/api/state', { origin: 'https://attacker.example' }), env);
   assert.equal(blocked.status, 403);
 });

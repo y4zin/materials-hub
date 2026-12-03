@@ -8,7 +8,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const FILE_CHUNK_BYTES = 512 * 1024;
 const MAX_STORED_FILE_BYTES = 400 * 1024 * 1024;
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
-const ACCOUNT = { username: 'representative', name: 'ممثل الدفعة' };
+const ACCOUNT = { username: 'MAE', name: 'ممثل الدفعة' };
 const EMPTY_STATE = { subjects: [], posts: [], notifications: [] };
 const FILE_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -185,12 +185,12 @@ async function handleLogin(request, env) {
   const username = typeof body.username === 'string' ? body.username : '';
   const password = typeof body.password === 'string' ? body.password : '';
   const candidateHash = await sha256Hex(password);
-  const row = username === 'representative'
+  const row = username === 'MAE'
     ? await env.DB.prepare(
       'SELECT username, password_hash FROM admin_credentials WHERE id = 1 LIMIT 1',
     ).first()
     : null;
-  if (!row || row.username !== 'representative' || row.password_hash !== candidateHash) {
+  if (!row || row.username !== 'MAE' || row.password_hash !== candidateHash) {
     return errorResponse('اسم المستخدم أو كلمة المرور غير صحيحة.', 401, request);
   }
 
@@ -218,14 +218,14 @@ async function handleChangePassword(request, env) {
   }
   const body = await readJson(request);
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (newPassword.length < 32) {
-    return errorResponse('يجب أن تتكون كلمة المرور من 32 حرفًا على الأقل.', 400, request);
+  if (newPassword.length < 5) {
+    return errorResponse('يجب أن تتكون كلمة المرور من 5 أحرف على الأقل.', 400, request);
   }
   const passwordHash = await sha256Hex(newPassword);
   const now = Math.floor(Date.now() / 1000);
   const update = await env.DB.prepare(
     'UPDATE admin_credentials SET password_hash = ?1, updated_at = ?2 WHERE id = 1 AND username = ?3',
-  ).bind(passwordHash, now, 'representative').run();
+  ).bind(passwordHash, now, 'MAE').run();
   if (!update.meta?.changes) {
     return errorResponse('تعذر تحديث كلمة المرور.', 503, request);
   }

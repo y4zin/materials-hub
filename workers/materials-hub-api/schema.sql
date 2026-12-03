@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS site_state (
 
 CREATE TABLE IF NOT EXISTS admin_credentials (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  username TEXT NOT NULL UNIQUE CHECK (username = 'representative'),
+  username TEXT NOT NULL UNIQUE CHECK (username = 'MAE'),
   password_hash TEXT NOT NULL CHECK (length(password_hash) = 64),
   updated_at INTEGER NOT NULL
 );
