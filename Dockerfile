@@ -13,8 +13,12 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/scripts/serve.mjs ./scripts/serve.mjs
+COPY --from=builder /app/scripts/state-store.mjs ./scripts/state-store.mjs
 
 EXPOSE 3000
 CMD ["node", "scripts/serve.mjs"]
