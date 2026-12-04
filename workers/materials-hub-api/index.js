@@ -596,6 +596,7 @@ async function handleFileRead(request, env, key) {
   );
   headers.set('Cache-Control', isPublic ? 'public, max-age=3600' : 'private, no-store');
   headers.set('Access-Control-Expose-Headers', 'Content-Disposition');
+  headers.set('Content-Security-Policy', "frame-ancestors 'self' https://y4zin.github.io http://localhost:3000 http://127.0.0.1:3000");
   corsHeaders(headers, request);
   return new Response(bytes, { status: 200, headers });
 }
