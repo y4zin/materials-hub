@@ -2,7 +2,7 @@ type CloudState = { subjects: unknown[]; posts: unknown[]; notifications: unknow
 type Account = { username: string; name: string };
 type LoginPayload = { username: string; password: string };
 export type TelegramSettings = { configured: boolean; chatId: string; botTokenMasked: string };
-type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; [key: string]: unknown };
+type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; externalUrl?: string; [key: string]: unknown };
 
 const TOKEN_KEY = 'materials-hub.api-token';
 const ACCOUNT_KEY = 'materials-hub.account';
@@ -106,8 +106,8 @@ export function saveCloudState(state: CloudState): Promise<CloudState> {
   return operation;
 }
 
-export function attachmentUrl(file: { dataUrl?: string; objectKey?: string }) {
-  return file.dataUrl || (file.objectKey ? apiUrl(`/api/files/${encodeURIComponent(file.objectKey)}`) : '');
+export function attachmentUrl(file: { dataUrl?: string; objectKey?: string; externalUrl?: string }) {
+  return file.externalUrl || file.dataUrl || (file.objectKey ? apiUrl(`/api/files/${encodeURIComponent(file.objectKey)}`) : '');
 }
 
 export async function currentAccount(): Promise<{ account: Account | null; storage: string }> {
