@@ -189,6 +189,17 @@ async function handleTelegramSettings(request, env) {
   if (chatId && chatId.length > 180) return errorResponse('يوزر المجموعة أو القناة طويل جدًا.', 400, request);
   if (!current && !token) return errorResponse('أدخل توكن البوت.', 400, request);
   if (clearToken && !token) return errorResponse('لا يمكن حذف توكن البوت دون إدخال توكن بديل.', 400, request);
+  const changingToken = Boolean(token) || clearToken;
+  if (current && changingToken) {
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const passwordHash = await sha256Hex(currentPassword);
+    const credential = await env.DB.prepare(
+      'SELECT password_hash FROM admin_credentials WHERE id = 1 AND username = ?1 LIMIT 1',
+    ).bind('MAE').first();
+    if (!credential || credential.password_hash !== passwordHash) {
+      return errorResponse('كلمة مرور الممثل غير صحيحة، ولم يتم تغيير توكن البوت.', 403, request);
+    }
+  }
   const encryptedToken = token ? await encryptTelegramToken(env, token) : current?.bot_token_encrypted;
   if (!encryptedToken) return errorResponse('توكن البوت غير مهيأ.', 400, request);
   const now = Math.floor(Date.now() / 1000);

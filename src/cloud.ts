@@ -159,7 +159,7 @@ export async function telegramSettings() {
   return request<TelegramSettings>('/api/telegram/settings');
 }
 
-export async function saveTelegramSettings(payload: { botToken: string; chatId: string }) {
+export async function saveTelegramSettings(payload: { botToken: string; chatId: string; currentPassword?: string }) {
   return request<{ ok: true; settings: TelegramSettings }>('/api/telegram/settings', {
     method: 'PUT', body: JSON.stringify(payload),
   });

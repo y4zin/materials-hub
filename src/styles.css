@@ -82,3 +82,5 @@ body{background:var(--v2-bg);color:var(--v2-text)}.app-shell{max-width:none;back
 .footer-credit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;line-height:1.8}.footer-credit a{color:#71e4d4;text-decoration:underline;text-underline-offset:3px;font-weight:700}.footer-credit a:hover{color:#fff}
 
 @media(max-width:620px){footer{flex-wrap:wrap;justify-content:center;text-align:center}.footer-credit{width:100%;justify-content:center}}
+
+.telegram-form-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.telegram-form-actions .auth-submit{margin-top:7px;flex:1}.telegram-form-actions .backup-button{margin-top:7px}
