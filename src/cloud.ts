@@ -165,4 +165,8 @@ export async function saveTelegramSettings(payload: { botToken: string; chatId: 
   });
 }
 
+export async function resetCloudContent() {
+  return request<{ ok: true; state: CloudState }>('/api/admin/reset-content', { method: 'POST' });
+}
+
 export const configured = Boolean(API_BASE);

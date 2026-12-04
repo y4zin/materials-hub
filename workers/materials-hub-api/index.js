@@ -199,11 +199,49 @@ async function handleTelegramSettings(request, env) {
 }
 
 function escapeTelegramText(value) {
-  return String(value || '').replace(/[\\\r\n]+/g, ' ').trim();
+  return String(value ?? '').replace(/[\\\r\n]+/g, ' ').trim();
+}
+
+function telegramDate(value) {
+  const date = new Date(value || Date.now());
+  if (Number.isNaN(date.getTime())) return 'غير محدد';
+  return new Intl.DateTimeFormat('ar-IQ', { timeZone: 'Asia/Baghdad', dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+function displayValue(value) {
+  if (value === undefined || value === null || value === '') return 'غير محدد';
+  if (value === 'individual') return 'فردي';
+  if (value === 'group') return 'جماعي';
+  if (value === 'published') return 'منشور';
+  if (value === 'archived') return 'مؤرشف';
+  if (value === 'deleted') return 'محذوف';
+  if (value === 'draft') return 'مسودة';
+  return escapeTelegramText(value);
 }
 
 function postLabel(post) {
-  return escapeTelegramText(post?.title || post?.shareTitle || post?.subject || 'منشور جديد');
+  return escapeTelegramText(post?.title || post?.shareTitle || post?.subject || 'منشور بلا عنوان');
+}
+
+function postDetails(post) {
+  return [
+    `العنوان: ${displayValue(post?.title || post?.shareTitle)}`,
+    `المادة: ${displayValue(post?.subject)}`,
+    `النوع: ${displayValue(post?.category)}`,
+    `التاريخ: ${telegramDate(post?.updatedAt || post?.createdAt)}`,
+  ];
+}
+
+const CHANGE_FIELDS = [
+  ['title', 'العنوان'], ['subject', 'المادة'], ['category', 'النوع'],
+  ['description', 'الوصف'], ['instructions', 'التعليمات'], ['deadline', 'الموعد النهائي'],
+  ['instructor', 'التدريسي'], ['participation', 'المشاركة'], ['requiredStudents', 'عدد الطلاب'],
+  ['externalLink', 'الرابط'], ['notes', 'الملاحظة'], ['pinned', 'التثبيت'], ['status', 'الحالة'],
+];
+
+function changedFields(oldPost, newPost) {
+  return CHANGE_FIELDS.filter(([field]) => String(oldPost?.[field] ?? '') !== String(newPost?.[field] ?? ''))
+    .map(([field, label]) => `- ${label}: من «${displayValue(oldPost?.[field])}» إلى «${displayValue(newPost?.[field])}»`);
 }
 
 function detectSiteChanges(previous, next) {
@@ -212,15 +250,23 @@ function detectSiteChanges(previous, next) {
   for (const post of next.posts || []) {
     if (!post?.id) continue;
     const old = oldPosts.get(post.id);
-    if (!old && post.status === 'published') changes.push(`تم نشر «${postLabel(post)}»`);
-    else if (old && old.status !== 'published' && post.status === 'published') changes.push(`تم نشر «${postLabel(post)}»`);
-    else if (old && post.status === 'published' && old.updatedAt !== post.updatedAt) changes.push(`تم تعديل «${postLabel(post)}»`);
-    else if (old && old.status !== post.status && post.status === 'archived') changes.push(`تمت أرشفة «${postLabel(post)}»`);
-    else if (old && old.status !== post.status && post.status === 'deleted') changes.push(`تم حذف «${postLabel(post)}»`);
+    if (!old && post.status === 'published') {
+      changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+    } else if (old && old.status !== 'published' && post.status === 'published') {
+      changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+    } else if (old && post.status === 'published' && old.updatedAt !== post.updatedAt) {
+      const fields = changedFields(old, post);
+      if (fields.length) changes.push(['تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n'));
+    } else if (old && old.status !== post.status && post.status === 'archived') {
+      changes.push(['تمت أرشفة منشور', [`تمت أرشفة «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+    } else if (old && old.status !== post.status && post.status === 'deleted') {
+      changes.push(['تم حذف منشور', [`تم حذف «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+    }
   }
   if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push('تم تعديل دليل المواد والتدريسيين');
   return changes;
 }
+
 
 async function sendTelegramChanges(env, changes) {
   if (!changes.length) return { sent: 0, configured: false };
@@ -230,7 +276,7 @@ async function sendTelegramChanges(env, changes) {
   const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: settings.chat_id, text: changes.join('\n') }),
+    body: JSON.stringify({ chat_id: settings.chat_id, text: changes.join('\n\n').slice(0, 3900) }),
   });
   if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
   const result = await response.json().catch(() => null);
@@ -318,6 +364,17 @@ async function handleLogin(request, env) {
     'INSERT INTO admin_sessions (token_hash, expires_at, created_at) VALUES (?1, ?2, ?3)',
   ).bind(tokenHash, now + SESSION_SECONDS, now).run();
   return json({ account: ACCOUNT, token, storage: 'cloudflare' }, 200, request);
+}
+
+async function handleResetContent(request, env) {
+  if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
+  const previousState = await readState(env);
+  const nextState = { subjects: previousState.subjects, posts: [], notifications: [] };
+  await env.DB.prepare(
+    'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
+  ).bind(JSON.stringify(nextState), Math.floor(Date.now() / 1000)).run();
+  await deleteUnusedFiles(env, previousState, nextState);
+  return json({ ok: true, state: nextState }, 200, request);
 }
 
 async function handleLogout(request, env) {
@@ -484,6 +541,7 @@ async function route(request, env) {
   }
   if (method === 'POST' && path === '/api/auth/login') return handleLogin(request, env);
   if (method === 'POST' && path === '/api/auth/logout') return handleLogout(request, env);
+  if (method === 'POST' && path === '/api/admin/reset-content') return handleResetContent(request, env);
   if (method === 'POST' && path === '/api/auth/change-password') {
     return handleChangePassword(request, env);
   }
