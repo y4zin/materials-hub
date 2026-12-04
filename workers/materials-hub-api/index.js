@@ -645,14 +645,14 @@ async function route(request, env) {
     if (!await validSession(request, env)) {
       return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
     }
-    const state = await readJson(request);
-    if (!isValidState(state)) {
+    const body = await readJson(request);
+    const incomingState = isValidState(body?.state) ? body.state : (isValidState(body) ? body : null); if (!incomingState) {
       return errorResponse('يجب أن تحتوي الحالة على مصفوفات subjects وposts وnotifications.', 400, request);
     }
     const storedState = {
-      subjects: state.subjects,
-      posts: state.posts,
-      notifications: state.notifications,
+      subjects: incomingState.subjects,
+      posts: incomingState.posts,
+      notifications: incomingState.notifications,
     };
     const stateJson = JSON.stringify(storedState);
     if (new TextEncoder().encode(stateJson).byteLength > MAX_BODY_BYTES) {
