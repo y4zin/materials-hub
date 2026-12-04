@@ -91,7 +91,7 @@ async function performSaveCloudState(state: CloudState): Promise<CloudState> {
       posts.push({ ...post, attachments: normalizedAttachments });
     }
     const normalizedState: CloudState = { ...state, posts };
-    await request<{ ok: true }>('/api/state', { method: 'PUT', body: JSON.stringify(normalizedState) });
+    await request<{ ok: true }>('/api/state', { method: 'PUT', body: JSON.stringify({ state: normalizedState }) });
     return normalizedState;
   } catch (error) {
     await Promise.all(uploaded.map((key) => removeUploadedFile(key).catch(() => undefined)));
