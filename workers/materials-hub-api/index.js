@@ -584,7 +584,8 @@ async function handleFileRead(request, env, key) {
     'Cross-Origin-Resource-Policy': 'cross-origin',
   });
   const type = safeContentType(file.content_type);
-  const safeInline = /^(image\/(avif|gif|jpeg|png|webp)|video\/(mp4|webm|ogg)|application\/pdf)$/.test(type);
+  const forceDownload = new URL(request.url).searchParams.get('download') === '1';
+  const safeInline=  !forceDownload &&  /^(image\/(avif|gif|jpeg|png|webp)|video\/(mp4|webm|ogg)|application\/pdf)$/.test(type);
   const name = String(file.file_name || key).replace(/[\r\n\0]/g, '_').slice(0, 180);
   const encodedName = encodeURIComponent(name).replace(/'/g, '%27');
   headers.set('Content-Disposition', `${safeInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodedName}`);
@@ -594,7 +595,7 @@ async function handleFileRead(request, env, key) {
       && post.attachments.some((attachment) => attachment?.objectKey === key),
   );
   headers.set('Cache-Control', isPublic ? 'public, max-age=3600' : 'private, no-store');
-  if (type === 'application/pdf') headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  headers.set('Access-Control-Expose-Headers', 'Content-Disposition');
   corsHeaders(headers, request);
   return new Response(bytes, { status: 200, headers });
 }
