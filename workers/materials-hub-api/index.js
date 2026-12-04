@@ -172,6 +172,8 @@ function normalizeTelegramChatId(value) {
   if (publicMatch) return `@${publicMatch[1]}`;
   const privateMatch = input.match(/^https?:\/\/t\.me\/c\/(\d+)(?:\/\d+)?\/?(?:\?.*)?$/i);
   if (privateMatch) return `-100${privateMatch[1]}`;
+  if (/^\d+$/.test(input)) return `-100${input}`;
+  if (/^-100\d+$/.test(input)) return input;
   return input;
 }
 
@@ -284,10 +286,12 @@ async function sendTelegramChanges(env, changes) {
   const settings = await readTelegramSettings(env);
   if (!settings) return { sent: 0, configured: false };
   const token = await decryptTelegramToken(env, settings.bot_token_encrypted);
+  const botFooter = 'للدخول إلى البوت: @MaterialsHubbot';
+  const message = changes.map((change) => `${change}\n${botFooter}`).join('\n\n').slice(0, 3900);
   const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: settings.chat_id, text: changes.join('\n\n').slice(0, 3900) }),
+    body: JSON.stringify({ chat_id: settings.chat_id, text: message }),
   });
   if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
   const result = await response.json().catch(() => null);
@@ -607,6 +611,8 @@ async function route(request, env) {
   }
   return errorResponse('المسار غير موجود.', 404, request);
 }
+
+export { normalizeTelegramChatId };
 
 export default {
   async fetch(request, env) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './index.js';
+import worker, { normalizeTelegramChatId } from './index.js';
 
 const password = 'a'.repeat(64);
 const encoder = new TextEncoder();
@@ -125,6 +125,14 @@ async function login(env) {
   const response = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'MAE', password } }), env);
   return (await json(response)).token;
 }
+
+
+test('Telegram chat IDs normalize for public and private chats', () => {
+  assert.equal(normalizeTelegramChatId('@MaterialsHub'), '@MaterialsHub');
+  assert.equal(normalizeTelegramChatId('https://t.me/c/5727485420/19'), '-1005727485420');
+  assert.equal(normalizeTelegramChatId('5727485420'), '-1005727485420');
+  assert.equal(normalizeTelegramChatId('-1005727485420'), '-1005727485420');
+});
 
 test('health and public reads work; drafts stay private', async () => {
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
