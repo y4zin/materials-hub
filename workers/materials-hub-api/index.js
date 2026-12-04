@@ -254,13 +254,13 @@ function detectSiteChanges(previous, next) {
       changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
     } else if (old && old.status !== 'published' && post.status === 'published') {
       changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
-    } else if (old && post.status === 'published' && old.updatedAt !== post.updatedAt) {
-      const fields = changedFields(old, post);
-      if (fields.length) changes.push(['تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n'));
     } else if (old && old.status !== post.status && post.status === 'archived') {
       changes.push(['تمت أرشفة منشور', [`تمت أرشفة «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
     } else if (old && old.status !== post.status && post.status === 'deleted') {
       changes.push(['تم حذف منشور', [`تم حذف «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+    } else if (old && old.status === post.status && old.updatedAt !== post.updatedAt) {
+      const fields = changedFields(old, post);
+      if (fields.length) changes.push([post.status === 'draft' ? 'تم تعديل مسودة' : 'تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n'));
     }
   }
   if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push('تم تعديل دليل المواد والتدريسيين');
@@ -584,13 +584,14 @@ async function route(request, env) {
     await env.DB.prepare(
       'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
     ).bind(stateJson, now).run();
-    await deleteUnusedFiles(env, previousState, storedState);
+    // أرسل الإشعار فور تثبيت الحالة؛ تنظيف الملفات القديمة لا يجب أن يؤخر Telegram.
     const changes = detectSiteChanges(previousState, storedState);
     let telegram = { sent: 0, configured: false };
     if (changes.length) {
       try { telegram = await sendTelegramChanges(env, changes); }
       catch { telegram = { sent: 0, configured: true, failed: true }; }
     }
+    await deleteUnusedFiles(env, previousState, storedState);
     return json({ ok: true, telegram }, 200, request);
   }
   return errorResponse('المسار غير موجود.', 404, request);
