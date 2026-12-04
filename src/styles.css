@@ -78,3 +78,7 @@ body{background:var(--v2-bg);color:var(--v2-text)}.app-shell{max-width:none;back
 
 .telegram-settings-modal{max-width:520px}.telegram-settings-modal .security-hint{margin:12px 0;color:var(--v2-muted);font-size:10px;line-height:1.7}
 .telegram-saved-box{display:grid;gap:7px;background:#eef4ff;border:1px solid #d6e0f7;border-radius:10px;padding:14px;margin:16px 0;color:var(--v2-text)}.telegram-saved-box span{direction:ltr;text-align:left;color:var(--v2-muted);font-size:11px;overflow-wrap:anywhere}
+
+.footer-credit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;line-height:1.8}.footer-credit a{color:#71e4d4;text-decoration:underline;text-underline-offset:3px;font-weight:700}.footer-credit a:hover{color:#fff}
+
+@media(max-width:620px){footer{flex-wrap:wrap;justify-content:center;text-align:center}.footer-credit{width:100%;justify-content:center}}
