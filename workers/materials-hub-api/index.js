@@ -208,9 +208,68 @@ async function handleTelegramSettings(request, env) {
   await env.DB.prepare(
     'INSERT INTO telegram_settings (id, bot_token_encrypted, chat_id, updated_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET bot_token_encrypted = excluded.bot_token_encrypted, chat_id = excluded.chat_id, updated_at = excluded.updated_at',
   ).bind(encryptedToken, chatId || current.chat_id, now).run();
+try {
+const webhookToken = token || (encryptedToken ? await decryptTelegramToken(env, encryptedToken) : '');
+if (webhookToken) {
+const webhookUrl = new URL('/api/telegram/webhook', request.url).toString();
+await fetch(`https://api.telegram.org/bot${webhookToken}/setWebhook`, {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify({ url: webhookUrl }),
+});
+}
+} catch {}
   return json({ ok: true, settings: telegramSettingsView({ chat_id: chatId || current.chat_id }) }, 200, request);
 }
 
+async function handleTelegramWebhook(request, env) {
+  let update;
+  try {
+    update = await request.json();
+  } catch {
+    return json({ ok: true }, 200, request);
+  }
+  const message = update?.message;
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (message?.chat?.id && text.startsWith('/start')) {
+    let token = '';
+    try {
+      const settings = await readTelegramSettings(env);
+      if (settings?.bot_token_encrypted) {
+        token = await decryptTelegramToken(env, settings.bot_token_encrypted);
+      }
+    } catch {
+      token = '';
+    }
+    if (!token && env.TELEGRAM_BOT_TOKEN) {
+      token = env.TELEGRAM_BOT_TOKEN;
+    }
+    if (token) {
+      const webAppUrl = env.WEB_APP_URL || 'https://y4zin.github.io/materials-hub/';
+      try {
+        await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: message.chat.id,
+            text: 'Open Materials Hub',
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: 'Open App',
+                    web_app: { url: webAppUrl },
+                  },
+                ],
+              ],
+            },
+          }),
+        });
+      } catch {}
+    }
+  }
+  return json({ ok: true }, 200, request);
+}
 function escapeTelegramText(value) {
   return String(value ?? '').replace(/[\\\r\n]+/g, ' ').trim();
 }
@@ -563,6 +622,9 @@ async function route(request, env) {
   if (path === '/api/telegram/settings' && (method === 'GET' || method === 'PUT')) {
     return handleTelegramSettings(request, env);
   }
+  if (method === 'POST' && path === '/api/telegram/webhook') {
+    return handleTelegramWebhook(request, env);
+  }
   if (method === 'POST' && path === '/api/files') return handleFileUpload(request, env);
   if (path.startsWith('/api/files/')) {
     const key = path.slice('/api/files/'.length);
@@ -616,8 +678,9 @@ export { normalizeTelegramChatId };
 
 export default {
   async fetch(request, env) {
+  const path = new URL(request.url).pathname;
     const origin = request.headers.get('Origin');
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    if (path !== '/api/telegram/webhook' && origin && !ALLOWED_ORIGINS.has(origin)) {
       return errorResponse('الأصل غير مسموح.', 403, request);
     }
     try {
