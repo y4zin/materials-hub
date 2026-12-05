@@ -149,9 +149,9 @@ export async function logoutCloud() {
   }
 }
 
-export async function changeCloudPassword(newPassword: string) {
+export async function changeCloudPassword(currentPassword: string, newPassword: string) {
   return request<{ ok: true }>('/api/auth/change-password', {
-    method: 'POST', body: JSON.stringify({ newPassword }),
+    method: 'POST', body: JSON.stringify({ currentPassword, newPassword }),
   });
 }
 

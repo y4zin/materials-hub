@@ -165,10 +165,12 @@ test('admin reads and writes require a password-created session', async () => {
 test('password change invalidates old sessions; CORS rejects unknown origins', async () => {
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
   const token = await login(env);
-  const tooShort = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { newPassword: 'ABCD' }, token }), env);
+  const wrongCurrent = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { currentPassword: 'incorrect-current', newPassword: 'NewPass1' }, token }), env);
+  assert.equal(wrongCurrent.status, 403);
+  const tooShort = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { currentPassword: password, newPassword: 'ABCD' }, token }), env);
   assert.equal(tooShort.status, 400);
   const changed = 'TOTME';
-  const response = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { newPassword: changed }, token }), env);
+  const response = await worker.fetch(req('/api/auth/change-password', { method: 'POST', body: { currentPassword: password, newPassword: changed }, token }), env);
   assert.equal(response.status, 200);
   assert.equal((await json(await worker.fetch(req('/api/auth/me', { token }), env))).account, null);
   const newLogin = await worker.fetch(req('/api/auth/login', { method: 'POST', body: { username: 'MAE', password: changed } }), env);
@@ -182,9 +184,9 @@ test('files are chunked in D1, and draft attachments stay private', async () => 
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
   const token = await login(env);
   const bytes = new Uint8Array([1, 2, 3, 4]);
-  const denied = await worker.fetch(rawReq('/api/files', { method: 'POST', body: bytes, contentType: 'image/png', fileName: 'photo.png' }), env);
+  const denied = await worker.fetch(rawReq('/api/files', { method: 'POST', body: bytes, contentType: 'image/jpg', fileName: 'photo.jpg' }), env);
   assert.equal(denied.status, 401);
-  const upload = await worker.fetch(rawReq('/api/files', { method: 'POST', token, body: bytes, contentType: 'image/png', fileName: 'photo.png' }), env);
+  const upload = await worker.fetch(rawReq('/api/files', { method: 'POST', token, body: bytes, contentType: 'image/jpg', fileName: 'photo.jpg' }), env);
   assert.equal(upload.status, 201);
   const { key } = await json(upload);
   assert.match(key, /^[a-f0-9-]{36}$/i);
@@ -194,7 +196,7 @@ test('files are chunked in D1, and draft attachments stay private', async () => 
   const state = {
     subjects: [],
     posts: [
-      { id: 'public', status: 'published', attachments: [{ objectKey: key, name: 'photo.png', type: 'image/png' }] },
+      { id: 'public', status: 'published', attachments: [{ objectKey: key, name: 'photo.jpg', type: 'image/jpg' }] },
       { id: 'draft', status: 'draft', attachments: [] },
     ],
     notifications: [],
@@ -202,7 +204,7 @@ test('files are chunked in D1, and draft attachments stay private', async () => 
   assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
   const publicFile = await worker.fetch(rawReq(`/api/files/${key}`), env);
   assert.equal(publicFile.status, 200);
-  assert.equal(publicFile.headers.get('Content-Type'), 'image/png');
+  assert.equal(publicFile.headers.get('Content-Type'), 'image/jpeg');
   assert.equal(publicFile.headers.get('Content-Disposition').startsWith('inline;'), true);
   assert.deepEqual(new Uint8Array(await publicFile.arrayBuffer()), bytes);
 

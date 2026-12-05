@@ -465,9 +465,17 @@ async function handleChangePassword(request, env) {
     return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
   }
   const body = await readJson(request);
+  const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   if (newPassword.length < 5) {
     return errorResponse('يجب أن تتكون كلمة المرور من 5 أحرف على الأقل.', 400, request);
+  }
+  if (!currentPassword) return errorResponse('أدخل كلمة المرور الحالية.', 400, request);
+  const credentials = await env.DB.prepare(
+    'SELECT username, password_hash FROM admin_credentials WHERE id = 1 LIMIT 1',
+  ).first();
+  if (!credentials?.password_hash || await sha256Hex(currentPassword) !== credentials.password_hash) {
+    return errorResponse('كلمة المرور الحالية غير صحيحة.', 403, request);
   }
   const passwordHash = await sha256Hex(newPassword);
   const now = Math.floor(Date.now() / 1000);
@@ -480,7 +488,6 @@ async function handleChangePassword(request, env) {
   await env.DB.prepare('DELETE FROM admin_sessions').run();
   return json({ ok: true }, 200, request);
 }
-
 function safeFileName(request) {
   const encoded = request.headers.get('X-File-Name') || 'attachment';
   let name = 'attachment';
@@ -490,9 +497,11 @@ function safeFileName(request) {
 
 function safeContentType(value) {
   const type = String(value || '').split(';', 1)[0].trim();
-  return /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(type)
-    ? type.toLowerCase()
-    : 'application/octet-stream';
+  if (!/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(type)) {
+    return 'application/octet-stream';
+  }
+  const normalized = type.toLowerCase();
+  return normalized === 'image/jpg' ? 'image/jpeg' : normalized;
 }
 
 async function handleFileUpload(request, env) {
@@ -585,7 +594,7 @@ async function handleFileRead(request, env, key) {
   });
   const type = safeContentType(file.content_type);
   const forceDownload = new URL(request.url).searchParams.get('download') === '1';
-  const safeInline=  !forceDownload &&  /^(image\/(avif|gif|jpeg|png|webp)|video\/(mp4|webm|ogg)|application\/pdf)$/.test(type);
+  const safeInline = !forceDownload && /^(image\/(avif|bmp|gif|jpeg|jpg|png|webp)|video\/(mp4|webm|ogg)|application\/pdf)$/.test(type);
   const name = String(file.file_name || key).replace(/[\r\n\0]/g, '_').slice(0, 180);
   const encodedName = encodeURIComponent(name).replace(/'/g, '%27');
   headers.set('Content-Disposition', `${safeInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodedName}`);

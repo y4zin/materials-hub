@@ -88,3 +88,5 @@ body{background:var(--v2-bg);color:var(--v2-text)}.app-shell{max-width:none;back
 /* Multi-type attachment links and audio previews */
 .attachment-link-row{display:grid;grid-template-columns:130px minmax(180px,1fr) minmax(150px,.8fr) auto;gap:8px;grid-column:1/-1}.attachment-link-row input,.attachment-link-row select{min-width:0;border:1px solid #d9e1d2;border-radius:5px;padding:9px;background:#fffef8;color:#405648;font:inherit;font-size:11px}.attachment-link-row button{white-space:nowrap}.editor-form>.inline-warning.wide{grid-column:1/-1}.full-audio{width:min(90%,680px)}
 @media(max-width:620px){.attachment-link-row{grid-template-columns:1fr}.attachment-link-row>*{width:100%}}
+
+.ui-icon{display:block;flex:none}
