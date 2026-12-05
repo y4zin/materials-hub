@@ -463,9 +463,17 @@ function hasOnlyKeys(value, allowedKeys) {
   return Object.keys(value).every((key) => allowedKeys.includes(key));
 }
 
+function scheduleTimeMinutes(value) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
 function isValidSchedule(schedule) {
   if (!isObject(schedule)
-    || !hasOnlyKeys(schedule, ['academicYear', 'semester', 'studyType', 'stage', 'section', 'days'])
+    || !hasOnlyKeys(schedule, ['collegeName', 'department', 'academicYear', 'semester', 'studyType', 'stage', 'section', 'days'])
+    || !isBoundedString(schedule.collegeName, 80)
+    || !isBoundedString(schedule.department, 80)
     || !isBoundedString(schedule.academicYear, 40)
     || !isBoundedString(schedule.semester, 40)
     || !isBoundedString(schedule.studyType, 40)
@@ -480,22 +488,24 @@ function isValidSchedule(schedule) {
       || !isBoundedString(day.id, 40)
       || !isBoundedString(day.label, 40)
       || !Array.isArray(day.lessons)
-      || day.lessons.length > 6) return false;
+      || day.lessons.length > 20) return false;
     for (let index = 0; index < day.lessons.length; index += 1) {
       const lesson = day.lessons[index];
+      const start = scheduleTimeMinutes(lesson?.start);
+      const end = scheduleTimeMinutes(lesson?.end);
       if (!isObject(lesson)
         || !hasOnlyKeys(lesson, ['id', 'start', 'end', 'subject', 'instructor'])
         || !isBoundedString(lesson.id, 40)
-        || !Number.isInteger(lesson.start)
-        || !Number.isInteger(lesson.end)
-        || lesson.start < 0
-        || lesson.start >= lesson.end
-        || lesson.end > 6
+        || start === null
+        || end === null
+        || start >= end
         || !isBoundedString(lesson.subject, 100)
         || !isBoundedString(lesson.instructor, 400)) return false;
       for (let otherIndex = 0; otherIndex < index; otherIndex += 1) {
         const other = day.lessons[otherIndex];
-        if (lesson.start < other.end && other.start < lesson.end) return false;
+        const otherStart = scheduleTimeMinutes(other.start);
+        const otherEnd = scheduleTimeMinutes(other.end);
+        if (otherStart === null || otherEnd === null || start < otherEnd && otherStart < end) return false;
       }
     }
     return true;

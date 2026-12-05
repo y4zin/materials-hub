@@ -128,11 +128,12 @@ async function login(env) {
 
 function sampleSchedule() {
   return {
+    collegeName: 'كلية الهندسة', department: 'هندسة مدنية',
     academicYear: '2026-2027', semester: 'الأول', studyType: 'صباحي', stage: 'الأولى', section: 'أ',
     days: Array.from({ length: 5 }, (_, index) => ({
       id: `day-${index + 1}`,
       label: `اليوم ${index + 1}`,
-      lessons: index === 0 ? [{ id: 'lesson-1', start: 0, end: 2, subject: 'رياضيات', instructor: 'د. علي' }] : [],
+      lessons: index === 0 ? [{ id: 'lesson-1', start: '08:17', end: '09:42', subject: 'رياضيات', instructor: 'د. علي' }] : [],
     })),
   };
 }
@@ -260,7 +261,7 @@ test('schedule PUT rejects overlapping lessons and excessive text lengths', asyn
   const env = makeEnv(); env.DB.passwordHash = await hash(password);
   const token = await login(env);
   const overlapping = sampleSchedule();
-  overlapping.days[0].lessons.push({ id: 'lesson-2', start: 1, end: 3, subject: 'فيزياء', instructor: 'د. سارة' });
+  overlapping.days[0].lessons.push({ id: 'lesson-2', start: '09:41', end: '10:00', subject: 'فيزياء', instructor: 'د. سارة' });
   const overlapResponse = await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: overlapping }, token }), env);
   assert.equal(overlapResponse.status, 400);
 
@@ -276,6 +277,10 @@ test('schedule PUT rejects overlapping lessons and excessive text lengths', asyn
   const unexpectedField = sampleSchedule();
   unexpectedField.extraText = 'م'.repeat(5000);
   assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: unexpectedField }, token }), env)).status, 400);
+
+  const invalidTime = sampleSchedule();
+  invalidTime.days[0].lessons[0].start = '08:1';
+  assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: invalidTime }, token }), env)).status, 400);
 });
 
 test('legacy state saves and reset-content preserve the schedule', async () => {
