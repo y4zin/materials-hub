@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings, getCloudSchedule, saveCloudSchedule, portalSections, createPortalSection, deletePortalSection, type PortalSection } from './cloud';
+import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings, getCloudSchedule, saveCloudSchedule, portalSections, createPortalSection, updatePortalSection, deletePortalSection, type PortalSection } from './cloud';
 import { DEFAULT_SCHEDULE, normalizeSchedule, SchedulePage, type WeeklySchedule } from './schedule';
 
 type PostStatus = 'draft' | 'published' | 'archived' | 'deleted';
@@ -27,6 +27,11 @@ type EditorDraft = Omit<Post, 'id' | 'createdAt' | 'updatedAt' | 'status'>; asyn
 
 const STORAGE = { posts: 'materials-hub.posts', subjects: 'materials-hub.subjects', removedSubjects: 'materials-hub.removed-subjects', notifications: 'materials-hub.notifications' };
 const ACTIVE_SECTION_ID = (() => { const params = new URLSearchParams(window.location.search); return params.get('section') || (params.has('post') ? 'materials' : ''); })();
+function publicAsset(path: string) { return `${import.meta.env.BASE_URL}${path.replace(/^\/+/, '')}`; }
+function fallbackSectionImage(sectionId: string) {
+  const images: Record<string, string> = { materials: 'materials.jpg', civil: 'civil.jpg', roads: 'roads.jpg', architecture: 'architecture.jpg' };
+  return publicAsset(`portal/${images[sectionId] || 'architecture.jpg'}`);
+}
 const defaultSubjects: Subject[] = [
   { id: 'workshop', name: 'ورشة هندسية', instructor: 'م.م. علي صباح نوري' },
   { id: 'cad1', name: 'رسم هندسي بالحاسوب 1', instructor: 'أ.م. ابراهيم عبد الوهاب، أ.م. اسراء علي عبود، م.م. دعاء عايد، م.م. شيماء شهاب' },
@@ -301,19 +306,149 @@ function SectionPortal() {
   const [loading, setLoading] = useState(true);
   const [admin, setAdmin] = useState(false);
   const [adminLoginOpen, setAdminLoginOpen] = useState(false);
+  const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
+  const [authenticating, setAuthenticating] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ id: '', name: '', description: '', imageUrl: '' });
   const [saving, setSaving] = useState(false);
   const [imageProcessing, setImageProcessing] = useState(false);
-  async function load() { try { setSections(await portalSections()); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تحميل الأقسام.'); } finally { setLoading(false); } }
+
+  async function load() {
+    try { setSections(await portalSections()); setError(''); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تحميل الأقسام.'); }
+    finally { setLoading(false); }
+  }
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const modalOpen = adminLoginOpen || passwordChangeOpen;
+    document.body.classList.toggle('modal-open', modalOpen);
+    return () => document.body.classList.remove('modal-open');
+  }, [adminLoginOpen, passwordChangeOpen]);
   function enterSection(id: string) { window.location.href = `${window.location.pathname}?section=${encodeURIComponent(id)}`; }
-  function unlock() { setError(''); if (password === 'TOT') { setAdmin(true); setAdminLoginOpen(false); } else setError('كلمة مرور المسؤول غير صحيحة.'); }
-  async function addSection(e: FormEvent) { e.preventDefault(); setError(''); if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(form.id)) return setError('اكتب معرفًا إنجليزيًا من 2 إلى 40 رمزًا مثل civil أو computer-science.'); if (!form.name.trim()) return setError('اكتب اسم القسم.'); if (!form.imageUrl) return setError('أرفق صورة للقسم قبل الإنشاء.'); setSaving(true); try { await createPortalSection({ ...form, password }); setForm({ id: '', name: '', description: '', imageUrl: '' }); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر إنشاء القسم.'); } finally { setSaving(false); } }
-  function prepareSectionImage(file: File | undefined) { if (!file) return; if (!file.type.startsWith('image/')) return setError('اختر ملف صورة فقط.'); if (file.size > 8 * 1024 * 1024) return setError('حجم الصورة الأصلي يجب ألا يتجاوز 8 ميغابايت.'); setImageProcessing(true); setError(''); const reader = new FileReader(); reader.onload = () => { const image = new Image(); image.onload = () => { const maxWidth = 1400, maxHeight = 760, scale = Math.min(1, maxWidth / image.width, maxHeight / image.height); const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(image.width * scale)); canvas.height = Math.max(1, Math.round(image.height * scale)); const context = canvas.getContext('2d'); if (!context) { setImageProcessing(false); return setError('تعذر تجهيز الصورة.'); } context.fillStyle = '#eef2f5'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(image, 0, 0, canvas.width, canvas.height); setForm((current) => ({ ...current, imageUrl: canvas.toDataURL('image/jpeg', .84) })); setImageProcessing(false); }; image.onerror = () => { setImageProcessing(false); setError('تعذر قراءة الصورة.'); }; image.src = String(reader.result); }; reader.onerror = () => { setImageProcessing(false); setError('تعذر قراءة الصورة.'); }; reader.readAsDataURL(file); }
-  async function removeSection(id: string) { if (!window.confirm('حذف هذا القسم وجميع بياناته وقناة Telegram الخاصة به؟')) return; try { await deletePortalSection(id, password); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر حذف القسم.'); } }
-  return <div className="portal-shell"><header className="portal-topbar"><div className="portal-brand"><b>MAE</b><i></i><span>الجامعة المستنصرية<br/><strong>كلية الهندسة</strong></span></div><button className="portal-admin-button" onClick={() => { setError(''); setPassword(''); setAdminLoginOpen(true); }}>دخول المسؤول <span>◈</span></button></header><div className="portal-hero"><div className="portal-hero-image"></div></div><main className="portal-content">{loading ? <div className="portal-empty">جارٍ تحميل الأقسام...</div> : <div className="section-card-grid">{sections.map((section) => <article className="section-card" key={section.id} onClick={() => enterSection(section.id)}><div className={`section-card-image section-${section.id}`} style={section.image_url ? { backgroundImage: `url(${section.image_url})` } : undefined}></div><div className="section-card-body"><small>قسم جامعي</small><h2>{section.name}</h2><p>{section.description || 'مساحة مستقلة لمحتوى هذا القسم.'}</p><button onClick={(e) => { e.stopPropagation(); enterSection(section.id); }}>دخول القسم <b>←</b></button>{admin && section.id !== 'materials' && <button className="portal-delete" onClick={(e) => { e.stopPropagation(); void removeSection(section.id); }}>حذف القسم</button>}</div></article>)}</div>}{admin && <section className="portal-admin-panel"><div className="eyebrow dark"><span />إدارة البوابة</div><h2>إضافة مربع قسم جديد</h2><p>سيُنشأ القسم فارغًا، ثم تضبط محتواه وقناة Telegram من داخله.</p><form onSubmit={addSection}><div className="portal-form-grid"><label>المعرف البرمجي<input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} placeholder="civil" /></label><label>اسم القسم<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="هندسة مدني" /></label><label className="wide">وصف قصير<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="موقع قسم هندسة المدني" /></label><label className="wide portal-image-upload"><span>صورة القسم <small>ارفع صورة واضحة، وسيتم تحسين حجمها تلقائيًا</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => { prepareSectionImage(e.target.files?.[0]); e.target.value = ''; }} />{imageProcessing ? <em>جارٍ تجهيز الصورة...</em> : form.imageUrl ? <div className="portal-image-preview"><img src={form.imageUrl} alt="معاينة صورة القسم" /><button type="button" onClick={() => setForm({ ...form, imageUrl: '' })}>إزالة الصورة</button></div> : <b>اضغط لاختيار صورة من الجهاز</b>}</label></div>{error && <div className="inline-warning">{error}</div>}<button className="primary-button" disabled={saving || imageProcessing}>{saving ? 'جارٍ الإنشاء...' : 'إنشاء القسم وحفظ الصورة'}</button></form></section>}{adminLoginOpen && <div className="portal-confirm-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setAdminLoginOpen(false); }}><section className="portal-confirm-modal"><button className="portal-confirm-close" onClick={() => setAdminLoginOpen(false)}>×</button><div className="portal-shield">◈</div><h2>تأكيد دخول المسؤول</h2><p>هذه المنطقة مخصصة لإدارة مربعات الأقسام. أدخل كلمة المرور للمتابعة.</p><input autoFocus type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') unlock(); }} placeholder="كلمة مرور المسؤول" />{error && <div className="inline-warning">{error}</div>}<div className="portal-confirm-actions"><button onClick={() => setAdminLoginOpen(false)}>إلغاء</button><button className="primary-button" onClick={unlock}>تأكيد الدخول</button></div></section></div>}</main><footer><span>بوابة الأقسام الجامعية</span><span>جميع الحقوق محفوظة · 2026</span></footer></div>;
+  function resetEditor() { setEditingId(null); setForm({ id: '', name: '', description: '', imageUrl: '' }); }
+  async function unlock() {
+    setError('');
+    if (!password) { setError('أدخل كلمة مرور المسؤول.'); return; }
+    setAuthenticating(true);
+    try {
+      await loginCloud({ username: 'MAE', password });
+      setAdmin(true); setAdminLoginOpen(false); setPassword('');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر التحقق من المسؤول.'); }
+    finally { setAuthenticating(false); }
+  }
+  async function leaveAdmin() {
+    await logoutCloud().catch(() => undefined);
+    setAdmin(false); setPasswordChangeOpen(false); resetEditor();
+  }
+  function editSection(section: PortalSection) {
+    setError(''); setEditingId(section.id);
+    setForm({ id: section.id, name: section.name, description: section.description || '', imageUrl: section.image_url || '' });
+    document.querySelector('.portal-admin-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  async function saveSection(event: FormEvent) {
+    event.preventDefault(); setError('');
+    if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(form.id)) { setError('اكتب معرفًا إنجليزيًا من 2 إلى 40 رمزًا مثل civil أو computer-science.'); return; }
+    if (!form.name.trim()) { setError('اكتب اسم القسم.'); return; }
+    const imageUrl = form.imageUrl.trim();
+    if (imageUrl && !imageUrl.startsWith('data:image/')) {
+      try { const parsed = new URL(imageUrl); if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(); }
+      catch { setError('رابط الصورة اختياري، وإذا أُدخل فيجب أن يبدأ بـ http أو https.'); return; }
+    }
+    if (imageUrl.length > 1200000) { setError('حجم الصورة بعد الضغط كبير جدًا؛ اختر صورة أصغر.'); return; }
+    setSaving(true);
+    try {
+      const payload = { ...form, name: form.name.trim(), description: form.description.trim(), imageUrl };
+      if (editingId) await updatePortalSection(payload); else await createPortalSection(payload);
+      resetEditor(); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر حفظ القسم.'); }
+    finally { setSaving(false); }
+  }
+  function prepareSectionImage(file: File | undefined) {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('اختر صورة بصيغة JPG أو PNG أو WebP.'); return; }
+    if (file.size > 8 * 1024 * 1024) { setError('حجم الصورة الأصلي يجب ألا يتجاوز 8 ميغابايت.'); return; }
+    setImageProcessing(true); setError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const render = (maxWidth: number, maxHeight: number, quality: number) => {
+          const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext('2d');
+          if (!context) return '';
+          context.fillStyle = '#eef2f5'; context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+        let data = render(1200, 720, .78);
+        if (data.length > 1100000) data = render(900, 540, .62);
+        if (data.length > 1100000) data = render(720, 440, .5);
+        if (!data || data.length > 1200000) { setImageProcessing(false); setError('تعذر ضغط الصورة إلى الحجم المسموح؛ جرّب صورة أصغر.'); return; }
+        setForm((current) => ({ ...current, imageUrl: data }));
+        setImageProcessing(false);
+      };
+      image.onerror = () => { setImageProcessing(false); setError('تعذر قراءة الصورة.'); };
+      image.src = String(reader.result);
+    };
+    reader.onerror = () => { setImageProcessing(false); setError('تعذر قراءة الصورة.'); };
+    reader.readAsDataURL(file);
+  }
+  async function removeSection(id: string) {
+    if (!window.confirm('حذف هذا القسم وجميع بياناته وقناة Telegram الخاصة به؟')) return;
+    try { await deletePortalSection(id); await load(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر حذف القسم.'); }
+  }
+  async function saveAdminPassword(currentPassword: string, newPassword: string) {
+    await changeCloudPassword(currentPassword, newPassword);
+    await logoutCloud().catch(() => undefined);
+    setPasswordChangeOpen(false); setAdmin(false); resetEditor();
+  }
+
+  return <div className="portal-shell">
+    <header className="portal-topbar">
+      <div className="portal-brand"><b>MAE</b><i></i><span>الجامعة المستنصرية<br/><strong>كلية الهندسة</strong></span></div>
+      <button className="portal-admin-button" onClick={() => admin ? void leaveAdmin() : (setError(''), setPassword(''), setAdminLoginOpen(true))}>{admin ? 'إنهاء وضع المسؤول' : 'دخول المسؤول'} <span>◈</span></button>
+    </header>
+    <div className="portal-hero"><img className="portal-hero-image" src={publicAsset('portal/campus.jpg')} alt="حرم كلية الهندسة في الجامعة المستنصرية" fetchPriority="high" decoding="async" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} /></div>
+    <main className="portal-content">
+      {error && !adminLoginOpen && !admin && <div className="inline-warning" role="alert">{error}</div>}
+      {loading ? <div className="portal-empty">جارٍ تحميل الأقسام...</div> : <div className="section-card-grid">{sections.map((section) => {
+        const fallback = fallbackSectionImage(section.id);
+        return <article className="section-card" key={section.id} onClick={() => enterSection(section.id)}>
+          <div className={`section-card-image section-${section.id}`}><img src={section.image_url || fallback} alt={`صورة ${section.name}`} loading="lazy" decoding="async" onError={(event) => { const image = event.currentTarget; if (image.dataset.fallbackApplied) { image.style.display = 'none'; return; } image.dataset.fallbackApplied = 'true'; image.src = fallback; }} /></div>
+          <div className="section-card-body"><small>قسم جامعي</small><h2>{section.name}</h2><p>{section.description || 'مساحة مستقلة لمحتوى هذا القسم.'}</p><button onClick={(event) => { event.stopPropagation(); enterSection(section.id); }}>دخول القسم <b>←</b></button>
+            {admin && <div className="portal-card-actions"><button type="button" onClick={(event) => { event.stopPropagation(); editSection(section); }}>تعديل بيانات القسم</button>{section.id !== 'materials' && <button type="button" className="portal-delete" onClick={(event) => { event.stopPropagation(); void removeSection(section.id); }}>حذف القسم</button>}</div>}
+          </div>
+        </article>;
+      })}</div>}
+      {admin && <section className="portal-admin-panel">
+        <div className="eyebrow dark"><span />إدارة البوابة</div>
+        <h2>{editingId ? `تعديل ${form.name || 'القسم'}` : 'إضافة قسم جديد'}</h2>
+        <p>تحكم باسم القسم ووصفه وصورته. الصورة اختيارية: ارفع ملفًا، أو أضف رابطًا مباشرًا، أو اتركها فارغة للصورة الافتراضية.</p>
+        <form onSubmit={(event) => void saveSection(event)}>
+          <div className="portal-form-grid">
+            <label>المعرف البرمجي<input value={form.id} disabled={Boolean(editingId)} onChange={(event) => setForm({ ...form, id: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} placeholder="civil" /></label>
+            <label>اسم القسم<input value={form.name} maxLength={120} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="هندسة مدني" required /></label>
+            <label className="wide">وصف قصير<input value={form.description} maxLength={500} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="وصف مختصر للقسم (اختياري)" /></label>
+            <label className="wide">رابط الصورة (اختياري)<input type="url" dir="ltr" inputMode="url" value={form.imageUrl.startsWith('http') ? form.imageUrl : ''} onChange={(event) => setForm({ ...form, imageUrl: event.target.value.trim() })} placeholder="https://example.com/department.jpg" /></label>
+            <label className="wide portal-image-upload"><span>رفع صورة من الجهاز <small>JPG أو PNG أو WebP · حتى 8 ميغابايت، وتُضغط تلقائيًا</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { prepareSectionImage(event.target.files?.[0]); event.target.value = ''; }} /><b>{imageProcessing ? 'جارٍ تجهيز الصورة...' : 'اضغط لاختيار صورة أو ارفعها من هاتفك'}</b></label>
+            {form.imageUrl && <div className="portal-image-preview wide"><img src={form.imageUrl} alt="معاينة صورة القسم" onError={(event) => { event.currentTarget.alt = 'تعذر عرض هذه الصورة؛ تحقق من الرابط أو اختر ملفًا محليًا.'; }} /><button type="button" onClick={() => setForm({ ...form, imageUrl: '' })}>إزالة الصورة والعودة للافتراضية</button></div>}
+          </div>
+          {error && <div className="inline-warning">{error}</div>}
+          <div className="portal-form-actions"><button className="primary-button" disabled={saving || imageProcessing}>{saving ? 'جارٍ الحفظ...' : editingId ? 'حفظ تعديلات القسم' : 'إنشاء القسم'}</button>{editingId && <button type="button" className="backup-button" onClick={resetEditor}>إلغاء التعديل</button>}</div>
+        </form>
+        <div className="portal-security-actions"><button type="button" className="backup-button" onClick={() => setPasswordChangeOpen(true)}>تغيير كلمة مرور المسؤول</button><button type="button" className="backup-button" onClick={() => void leaveAdmin()}>إنهاء وضع المسؤول</button></div>
+      </section>}
+      {adminLoginOpen && <div className="portal-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAdminLoginOpen(false); }}><section className="portal-confirm-modal" role="dialog" aria-modal="true"><button className="portal-confirm-close" onClick={() => setAdminLoginOpen(false)}>×</button><div className="portal-shield">◈</div><h2>تأكيد دخول المسؤول</h2><p>الدخول بحساب مسؤول الموقع (MAE). تُتحقق كلمة المرور على الخادم.</p><input autoFocus type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void unlock(); }} placeholder="كلمة مرور المسؤول" />{error && <div className="inline-warning">{error}</div>}<div className="portal-confirm-actions"><button type="button" onClick={() => setAdminLoginOpen(false)}>إلغاء</button><button type="button" className="primary-button" disabled={authenticating} onClick={() => void unlock()}>{authenticating ? 'جارٍ التحقق...' : 'تأكيد الدخول'}</button></div></section></div>}
+    </main>
+    <footer><span>بوابة الأقسام الجامعية</span><span>جميع الحقوق محفوظة · 2026</span></footer>
+    {passwordChangeOpen && <PasswordModal onClose={() => setPasswordChangeOpen(false)} onSave={saveAdminPassword} />}
+  </div>;
 }
 
 function PostFeed({ posts, session, viewFilter, setViewFilter, category, setCategory, categories, sort, setSort, search, setSearch, savedPostIds, onToggleSaved, onShare, savedOnly, setSavedOnly, onOpen, onEdit, onArchive, onDelete, onRestore, archiveOnly = false }: { posts: Post[]; session: LocalAccount | null; viewFilter: ViewFilter; setViewFilter: (value: ViewFilter) => void; category: string; setCategory: (value: string) => void; categories: string[]; sort: 'newest' | 'deadline'; setSort: (value: 'newest' | 'deadline') => void; search: string; setSearch: (value: string) => void; savedPostIds: string[]; onToggleSaved: (id: string) => void; onShare: (post: Post) => void; savedOnly: boolean; setSavedOnly: (value: boolean) => void; onOpen: (post: Post) => void; onEdit: (post: Post) => void; onArchive: (post: Post) => void; onDelete: (post: Post) => void; onRestore: (post: Post) => void; archiveOnly?: boolean }) {

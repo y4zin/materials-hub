@@ -12,6 +12,8 @@ async function hash(value) {
 function makeEnv() {
   const fileObjects = new Map();
   const fileChunks = new Map();
+  const sections = new Map();
+  const sectionImages = new Map();
   const db = {
     state: {
       subjects: [{ id: 's1', name: 'فيزياء المواد', instructor: 'أستاذ' }],
@@ -30,6 +32,8 @@ function makeEnv() {
     sessions: new Map(),
     fileObjects,
     fileChunks,
+    sections,
+    sectionImages,
     prepare(sql) {
       const db = this;
       let params = [];
@@ -45,6 +49,9 @@ function makeEnv() {
           return null;
         },
         async all() {
+          if (sql.includes('FROM site_sections s LEFT JOIN section_images')) {
+            return { results: [...db.sections.values()].map((section) => ({ ...section, image_url: db.sectionImages.get(section.id)?.image_data ?? section.image_url })) };
+          }
           if (sql.includes('SELECT chunk_index, chunk_data FROM site_file_chunks')) {
             return { results: [...db.fileChunks.entries()]
               .filter(([compound]) => compound.startsWith(`${params[0]}:`))
@@ -68,6 +75,29 @@ function makeEnv() {
           if (sql.startsWith('UPDATE admin_credentials')) {
             if (params[2] !== db.username) return { meta: { changes: 0 } };
             db.passwordHash = params[0]; return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('INSERT INTO site_sections')) {
+            if (db.sections.has(params[0])) throw new Error('duplicate section');
+            db.sections.set(params[0], { id: params[0], name: params[1], description: params[2], image_url: params[3], state_json: params[4], updated_at: params[5] });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('UPDATE site_sections')) {
+            const section = db.sections.get(params[4]);
+            if (!section) return { meta: { changes: 0 } };
+            Object.assign(section, { name: params[0], description: params[1], image_url: params[2], updated_at: params[3] });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('INSERT INTO section_images')) {
+            db.sectionImages.set(params[0], { image_data: params[1], updated_at: params[2] });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('DELETE FROM section_images')) {
+            const deleted = db.sectionImages.delete(params[0]);
+            return { meta: { changes: deleted ? 1 : 0 } };
+          }
+          if (sql.startsWith('DELETE FROM site_sections')) {
+            const deleted = db.sections.delete(params[0]);
+            return { meta: { changes: deleted ? 1 : 0 } };
           }
           if (sql.startsWith('INSERT INTO site_state')) {
             db.state = JSON.parse(params[0]); return { meta: { changes: 1 } };
@@ -190,6 +220,30 @@ test('password change invalidates old sessions; CORS rejects unknown origins', a
   assert.equal((await json(newLogin)).account.username, 'MAE');
   const blocked = await worker.fetch(req('/api/state', { origin: 'https://attacker.example' }), env);
   assert.equal(blocked.status, 403);
+});
+
+test('portal section management is session-protected and image fields are optional/editable', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const denied = await worker.fetch(req('/api/portal/sections', { method: 'POST', body: { id: 'civil', name: 'هندسة مدني', password: 'TOT' } }), env);
+  assert.equal(denied.status, 401);
+  const token = await login(env);
+  const created = await worker.fetch(req('/api/portal/sections', { method: 'POST', token, body: { id: 'civil', name: 'هندسة مدني', description: '', imageUrl: '' } }), env);
+  assert.equal(created.status, 201);
+  assert.equal((await json(created)).section.image_url, '');
+  const uploaded = 'data:image/jpeg;base64,AA==';
+  const updated = await worker.fetch(req('/api/portal/sections', { method: 'PUT', token, body: { id: 'civil', name: 'هندسة مدني', description: 'قسم الهندسة المدنية', imageUrl: uploaded } }), env);
+  assert.equal(updated.status, 200);
+  const listed = await worker.fetch(req('/api/portal/sections'), env);
+  assert.equal((await json(listed)).sections[0].image_url, uploaded);
+  const cleared = await worker.fetch(req('/api/portal/sections', { method: 'PUT', token, body: { id: 'civil', name: 'هندسة مدني', description: '', imageUrl: '' } }), env);
+  assert.equal(cleared.status, 200);
+  assert.equal(env.DB.sectionImages.has('civil'), false);
+  const deleteDenied = await worker.fetch(req('/api/portal/sections', { method: 'DELETE', body: { id: 'civil' } }), env);
+  assert.equal(deleteDenied.status, 401);
+  const deleted = await worker.fetch(req('/api/portal/sections', { method: 'DELETE', token, body: { id: 'civil' } }), env);
+  assert.equal(deleted.status, 200);
+  const protectedSection = await worker.fetch(req('/api/portal/sections', { method: 'DELETE', token, body: { id: 'materials' } }), env);
+  assert.equal(protectedSection.status, 400);
 });
 
 test('files are chunked in D1, and draft attachments stay private', async () => {

@@ -192,12 +192,16 @@ export async function portalSections() {
   return (await request<{ sections: PortalSection[] }>('/api/portal/sections')).sections;
 }
 
-export async function createPortalSection(payload: { id: string; name: string; description: string; imageUrl: string; password: string }) {
+export async function createPortalSection(payload: { id: string; name: string; description: string; imageUrl: string }) {
   return request<{ ok: true; section: PortalSection }>('/api/portal/sections', { method: 'POST', body: JSON.stringify(payload) });
 }
 
-export async function deletePortalSection(id: string, password: string) {
-  return request<{ ok: true }>('/api/portal/sections', { method: 'DELETE', body: JSON.stringify({ id, password }) });
+export async function updatePortalSection(payload: { id: string; name: string; description: string; imageUrl: string }) {
+  return request<{ ok: true; section: PortalSection }>('/api/portal/sections', { method: 'PUT', body: JSON.stringify(payload) });
+}
+
+export async function deletePortalSection(id: string) {
+  return request<{ ok: true }>('/api/portal/sections', { method: 'DELETE', body: JSON.stringify({ id }) });
 }
 
 export const configured = Boolean(API_BASE);

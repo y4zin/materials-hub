@@ -424,37 +424,56 @@ async function writeSectionState(env, sectionId, state) {
   }
 }
 
-function portalPasswordMatches(request, body = null, env) {
-  const supplied = request.headers.get('X-Portal-Password') || body?.password || '';
-  return supplied === (env.PORTAL_ADMIN_PASSWORD || 'TOT');
-}
-
 async function handlePortalSections(request, env) {
   if (request.method === 'GET') {
     const rows = await env.DB.prepare('SELECT s.id, s.name, s.description, COALESCE(i.image_data, s.image_url) AS image_url, s.updated_at FROM site_sections s LEFT JOIN section_images i ON i.section_id = s.id ORDER BY s.updated_at ASC').all();
     return json({ sections: rows.results || [] }, 200, request);
   }
+  if (!await validSession(request, env)) return errorResponse('سجّل الدخول بحساب المسؤول لإدارة الأقسام.', 401, request);
   let body;
   try { body = await readJson(request); } catch (error) { return errorResponse(error.message, error.status || 400, request); }
-  if (!portalPasswordMatches(request, body, env)) return errorResponse('كلمة مرور المسؤول غير صحيحة.', 403, request);
+  const id = String(body.id || body.slug || '').trim().toLowerCase();
+  const name = String(body.name || '').trim();
+  const description = String(body.description || '').trim();
+  const image = String(body.imageUrl || '').trim();
+  const isExternalImage = /^https?:\/\//i.test(image);
+  const isEmbeddedImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(image);
+  if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(id)
+    || (request.method !== 'DELETE' && (!name || name.length > 120 || description.length > 500))) {
+    return errorResponse('تحقق من معرف القسم واسمه ووصفه.', 400, request);
+  }
+  if (isExternalImage) {
+    try { if (!['http:', 'https:'].includes(new URL(image).protocol)) throw new Error('bad image url'); }
+    catch { return errorResponse('رابط الصورة غير صالح.', 400, request); }
+  }
+  if (image && !isExternalImage && !isEmbeddedImage) return errorResponse('أدخل رابط صورة http(s) صالحًا أو ارفع صورة من الجهاز.', 400, request);
+  if (isExternalImage && image.length > 1000) return errorResponse('رابط الصورة طويل جدًا.', 400, request);
+  if (isEmbeddedImage && image.length > 1200000) return errorResponse('حجم صورة القسم بعد الضغط كبير جدًا.', 413, request);
+  const now = Math.floor(Date.now() / 1000);
+  const imageUrl = isExternalImage ? image : '';
   if (request.method === 'POST') {
-    const id = normalizeSectionId(body.id || body.slug);
-    if (id === 'materials' || !body.name || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(id)) return errorResponse('بيانات القسم غير صالحة.', 400, request);
-    const stateJson = JSON.stringify(EMPTY_STATE);
+    if (id === 'materials') return errorResponse('معرف قسم هندسة المواد محجوز.', 400, request);
     try {
-      const image = String(body.imageUrl || '').trim();
-      if (image && !/^https?:\/\//i.test(image) && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(image)) return errorResponse('صورة القسم يجب أن تكون ملف صورة مرفوعًا أو رابطًا صالحًا.', 400, request);
-      if (image.length > 1200000) return errorResponse('حجم صورة القسم بعد الضغط كبير جدًا.', 413, request);
-      await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, String(body.name).trim().slice(0, 120), String(body.description || '').trim().slice(0, 500), /^https?:\/\//i.test(image) ? image.slice(0, 1000) : '', stateJson, Math.floor(Date.now() / 1000)).run();
-      if (image && !/^https?:\/\//i.test(image)) await env.DB.prepare('INSERT INTO section_images (section_id, image_data, updated_at) VALUES (?1, ?2, ?3)').bind(id, image, Math.floor(Date.now() / 1000)).run();
+      await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, name, description, imageUrl, JSON.stringify(EMPTY_STATE), now).run();
+      if (isEmbeddedImage) await env.DB.prepare('INSERT INTO section_images (section_id, image_data, updated_at) VALUES (?1, ?2, ?3)').bind(id, image, now).run();
     } catch { return errorResponse('هذا القسم موجود مسبقًا أو بياناته غير صالحة.', 409, request); }
-    return json({ ok: true, section: { id, name: String(body.name).trim(), description: String(body.description || '').trim(), image_url: image } }, 201, request);
+    return json({ ok: true, section: { id, name, description, image_url: image } }, 201, request);
+  }
+  if (request.method === 'PUT') {
+    const updated = await env.DB.prepare('UPDATE site_sections SET name = ?1, description = ?2, image_url = ?3, updated_at = ?4 WHERE id = ?5').bind(name, description, imageUrl, now, id).run();
+    if (!updated.meta?.changes) return errorResponse('القسم غير موجود.', 404, request);
+    if (isEmbeddedImage) {
+      await env.DB.prepare('INSERT INTO section_images (section_id, image_data, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(section_id) DO UPDATE SET image_data = excluded.image_data, updated_at = excluded.updated_at').bind(id, image, now).run();
+    } else {
+      await env.DB.prepare('DELETE FROM section_images WHERE section_id = ?1').bind(id).run();
+    }
+    return json({ ok: true, section: { id, name, description, image_url: image } }, 200, request);
   }
   if (request.method === 'DELETE') {
-    const id = normalizeSectionId(body.id);
     if (id === 'materials') return errorResponse('لا يمكن حذف قسم هندسة المواد.', 400, request);
     await env.DB.prepare('DELETE FROM section_images WHERE section_id = ?1').bind(id).run();
-    await env.DB.prepare('DELETE FROM site_sections WHERE id = ?1').bind(id).run();
+    const deleted = await env.DB.prepare('DELETE FROM site_sections WHERE id = ?1').bind(id).run();
+    if (!deleted.meta?.changes) return errorResponse('القسم غير موجود.', 404, request);
     return json({ ok: true }, 200, request);
   }
   return errorResponse('المسار غير موجود.', 404, request);
@@ -800,7 +819,7 @@ async function route(request, env) {
   if (path === '/api/telegram/settings' && (method === 'GET' || method === 'PUT')) {
     return handleTelegramSettings(request, env, sectionIdFromRequest(request));
   }
-  if (path === '/api/portal/sections' && (method === 'GET' || method === 'POST' || method === 'DELETE')) {
+  if (path === '/api/portal/sections' && (method === 'GET' || method === 'POST' || method === 'PUT' || method === 'DELETE')) {
     return handlePortalSections(request, env);
   }
   if (method === 'POST' && path === '/api/telegram/webhook') {
