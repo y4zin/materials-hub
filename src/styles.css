@@ -148,6 +148,26 @@ button:active:not(:disabled){transform:translateY(1px)}
 .autosave-actions button:first-child{border-color:var(--v2-blue);background:var(--v2-blue);color:#fff;box-shadow:0 5px 12px rgba(46,91,255,.18)}
 .autosave-actions button:first-child:hover{background:#2048d4;box-shadow:0 7px 16px rgba(46,91,255,.25)}
 .autosave-actions button:nth-child(2){border-color:#cbd7ff;background:#f5f7ff;color:var(--v2-blue)}
+.category-quick-options button{min-height:34px;padding:6px 11px;border-radius:9px;background:#f5f7ff;border-color:#dce4f8;color:#566784;font-weight:600;transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s,transform .18s}
+.category-quick-options button:hover{border-color:#b9c9ff;background:#edf2ff;color:var(--v2-blue)}
+.category-quick-options button.selected{border-color:var(--v2-blue);background:var(--v2-blue);color:#fff;box-shadow:0 4px 11px rgba(46,91,255,.2);font-weight:700}
+.category-quick-options button.selected:hover{border-color:#2048d4;background:#2048d4;color:#fff}
+.publish-mode-picker button{min-height:58px;border-radius:11px;background:#fff;color:#53627b}
+.publish-mode-picker button:hover{border-color:#b9c9ff;background:#f2f5ff;color:var(--v2-blue)}
+.publish-mode-picker button.active{border-color:var(--v2-blue);background:var(--v2-blue);color:#fff;box-shadow:0 6px 16px rgba(46,91,255,.2)}
+.publish-mode-picker button.active small{color:rgba(255,255,255,.82)}
+.editor-form input:not([type=radio]):not([type=file]):not([type=checkbox]),.editor-form textarea,.editor-form select,.auth-modal input:not([type=checkbox]),.subject-add input,.attachment-link-row input,.attachment-link-row select{border:1px solid #dfe5f0;border-radius:10px;background:#fbfcff;color:var(--v2-text,#18243b);transition:border-color .18s,box-shadow .18s,background-color .18s}
+.editor-form input:not([type=radio]):not([type=file]):not([type=checkbox]):focus,.editor-form textarea:focus,.editor-form select:focus,.auth-modal input:not([type=checkbox]):focus,.subject-add input:focus,.attachment-link-row input:focus,.attachment-link-row select:focus,.styled-select:focus{border-color:#9eafff;background:#fff;box-shadow:0 0 0 3px rgba(46,91,255,.1);outline:none}
+.editor-form select,.attachment-link-row select,.styled-select{min-height:40px;border-radius:10px;background-color:#fbfcff;color:var(--v2-text,#18243b);cursor:pointer}
+.styled-select{height:40px}
+.editor-form .check-line{min-height:44px;padding:9px 12px;border:1px solid #e3e8f1;border-radius:10px;background:#f8faff;color:var(--v2-text,#18243b);font-weight:600}
+.editor-form .check-line input[type=checkbox]{appearance:none;-webkit-appearance:none;display:grid;place-content:center;flex:0 0 19px;width:19px;height:19px;min-width:19px;margin:0;padding:0;border:1.5px solid #c8d2e2;border-radius:5px;background:#fff;color:#fff;accent-color:var(--v2-blue);cursor:pointer;transition:background-color .16s,border-color .16s,box-shadow .16s}
+.editor-form .check-line input[type=checkbox]:checked{border-color:var(--v2-blue);background:var(--v2-blue);box-shadow:0 2px 6px rgba(46,91,255,.18)}
+.editor-form .check-line input[type=checkbox]:checked::before{content:'✓';font-size:13px;font-weight:800;line-height:1;color:#fff}
+.editor-form .check-line:focus-within{border-color:#b9c9ff;background:#f2f5ff}
+.attachment-link-row input,.attachment-link-row select{min-height:40px;border-radius:9px}
+.status-draft,.status-pending,.status-sending{border:1px solid #f1dfb5;border-radius:999px;padding:4px 9px;font-weight:700}
+@media(max-width:780px){.publish-mode-picker button{min-height:54px}.category-quick-options{gap:7px}.category-quick-options button{min-height:36px}}
 .autosave-actions button:nth-child(2):hover{background:#eaf0ff}
 .autosave-actions button:last-child{border-color:transparent;background:transparent;color:#77839a;box-shadow:none}
 .autosave-actions button:last-child:hover{border-color:#f0dcda;background:#fff4f2;color:#a8514c}
