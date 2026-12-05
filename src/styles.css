@@ -100,3 +100,56 @@ body{background:var(--v2-bg);color:var(--v2-text)}.app-shell{max-width:none;back
 .attachment-preview{overflow:visible}
 @media(max-width:780px){.app-shell.wide-layout .content-section.compact-home{width:calc(100% - 12px);padding-inline:14px}}
 @media(max-width:780px){.corner-nav .layout-toggle{gap:2px;padding-inline:4px;font-size:9px}.corner-nav .layout-toggle .ui-icon{width:12px;height:12px}}
+
+
+/* Unified button language: primary, secondary and destructive actions */
+button:not(:disabled){-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid rgba(46,91,255,.28);outline-offset:2px}
+button:active:not(:disabled){transform:translateY(1px)}
+.primary-button,.backup-button,.login-button,.password-button,.download-file,.retry-button,.text-button,.cloud-warning button{border-radius:9px;transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s,transform .18s}
+.primary-button{min-height:38px;border-radius:10px;box-shadow:0 5px 14px rgba(46,91,255,.17)}
+.primary-button:hover{box-shadow:0 8px 18px rgba(46,91,255,.23)}
+.backup-button{min-height:36px;padding:8px 13px;border-color:#dbe2f0;background:#fff;color:#52617b}
+.backup-button:hover{border-color:#b8c9ff;background:#f3f6ff;color:var(--v2-blue)}
+.filter-tabs button:not(.selected){min-height:36px;padding:8px 12px;border:1px solid #e4e9f2;border-radius:9px;background:#f7f9fc;color:#63718a}
+.filter-tabs button:not(.selected):hover{border-color:#cbd7ff;background:#eef2ff;color:var(--v2-blue)}
+.filter-tabs button.selected{min-height:36px;border-radius:9px!important;box-shadow:0 4px 12px rgba(46,91,255,.16)}
+.bookmark-filter{min-height:36px!important;padding:7px 12px!important;border-radius:9px!important}
+.admin-nav button{min-height:36px;border-radius:9px;padding:8px 12px;transition:background-color .18s,color .18s}
+.admin-nav button.active{box-shadow:inset 0 0 0 1px rgba(46,91,255,.08)}
+.admin-toolbar .filter-tabs button:not(.create-button){min-height:36px;padding:8px 12px;border:1px solid #e1e7f1;border-radius:9px;background:#fff;color:#596984;box-shadow:0 2px 5px rgba(30,52,95,.035)}
+.admin-toolbar .filter-tabs button:not(.create-button):hover{border-color:#cbd7ff;background:#f4f6ff;color:var(--v2-blue)}
+.admin-toolbar .filter-tabs button.danger-text{border-color:#f0dcda;background:#fff8f7;color:#a8514c}
+.admin-toolbar .filter-tabs button.danger-text:hover{border-color:#e9bcb7;background:#fff0ee;color:#963d39}
+.create-button{min-height:38px;padding:9px 15px!important;border-radius:10px!important;box-shadow:0 5px 13px rgba(46,91,255,.18)}
+.post-actions button,.post-actions a{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:7px 10px;border:1px solid #e5eaf2;border-radius:8px;background:#f8faff;color:#52627d;font-weight:600;transition:background-color .18s,border-color .18s,color .18s,transform .18s}
+.post-actions button:hover,.post-actions a:hover{border-color:#cbd7ff;background:#eef2ff;color:var(--v2-blue)}
+.post-actions button.danger-text{border-color:#f1ddda;background:#fff8f7;color:#a8514c}
+.post-actions button.danger-text:hover{border-color:#e9c0bb;background:#fff0ee;color:#963d39}
+.post-actions button.bookmark-button.is-saved{border-color:#f0dfa8;background:#fff9e8;color:#a87918!important}
+.post-actions button.share-post-button{border-color:#dce5ff;background:#f1f5ff;color:var(--v2-blue)!important}
+.text-button{min-height:32px;padding:6px 10px;border:1px solid #e3e8f1;background:#fff;color:#526b9a}
+.text-button:hover{border-color:#cbd7ff;background:#f1f5ff;color:var(--v2-blue)}
+.text-button.danger-text{border-color:#f0dcda;background:#fff8f7;color:#a8514c}
+.download-file{min-height:34px;padding:7px 11px;border-radius:8px;background:#fff;color:#496c3d;font-weight:600}
+.retry-button,.cloud-warning button{min-height:34px;border-radius:8px;padding:7px 11px}
+.subject-picker-trigger,.subject-picker-option,.publish-mode-picker button{border-radius:10px}
+.category-quick-options button{min-height:31px;border-radius:8px;padding:5px 10px}
+.modal-close{width:36px;height:36px;display:grid;place-items:center;border:1px solid transparent;border-radius:10px;background:transparent;transition:background-color .18s,border-color .18s,color .18s,transform .18s}
+.modal-close:hover{border-color:#e2e7f0;background:#f3f6fb;color:#2e5bff}
+.pending-file button,.attachment-chip button{width:30px;height:30px;display:grid;place-items:center;border-radius:8px;transition:background-color .18s,color .18s}
+.pending-file button:hover,.attachment-chip button:hover{background:#fff0ee;color:#963d39}
+.toast button{width:30px;height:30px;display:grid;place-items:center;border-radius:8px;transition:background-color .18s,color .18s}
+.toast button:hover{background:rgba(255,255,255,.12);color:#fff}
+.autosave-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:14px 0;padding:14px 16px;border:1px solid #dfe6f3;border-radius:14px;background:linear-gradient(120deg,#f0f4ff,#fff);box-shadow:0 7px 18px rgba(30,52,95,.06);color:var(--v2-text);font-size:12px}
+.autosave-bar>span{font-weight:700;line-height:1.6}
+.autosave-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.autosave-actions button{min-height:38px;padding:8px 13px;border:1px solid #dce3ef;border-radius:9px;background:#fff;color:#52617b;font:600 11px 'IBM Plex Sans Arabic',Tahoma,sans-serif;box-shadow:0 2px 6px rgba(30,52,95,.04);transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s,transform .18s}
+.autosave-actions button:first-child{border-color:var(--v2-blue);background:var(--v2-blue);color:#fff;box-shadow:0 5px 12px rgba(46,91,255,.18)}
+.autosave-actions button:first-child:hover{background:#2048d4;box-shadow:0 7px 16px rgba(46,91,255,.25)}
+.autosave-actions button:nth-child(2){border-color:#cbd7ff;background:#f5f7ff;color:var(--v2-blue)}
+.autosave-actions button:nth-child(2):hover{background:#eaf0ff}
+.autosave-actions button:last-child{border-color:transparent;background:transparent;color:#77839a;box-shadow:none}
+.autosave-actions button:last-child:hover{border-color:#f0dcda;background:#fff4f2;color:#a8514c}
+@media(max-width:780px){.autosave-bar{align-items:stretch;flex-direction:column;gap:10px}.autosave-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.autosave-actions button:first-child{grid-column:1/-1}}
+@media(max-width:480px){.filter-tabs button:not(.selected),.filter-tabs button.selected{padding-inline:9px;min-height:34px}.admin-toolbar .filter-tabs button:not(.create-button){padding-inline:9px}.post-actions button,.post-actions a{min-height:36px;padding:7px 9px}.autosave-bar{padding:12px;border-radius:12px}}
