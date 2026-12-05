@@ -431,7 +431,7 @@ function portalPasswordMatches(request, body = null, env) {
 
 async function handlePortalSections(request, env) {
   if (request.method === 'GET') {
-    const rows = await env.DB.prepare('SELECT id, name, description, image_url, updated_at FROM site_sections ORDER BY updated_at ASC').all();
+    const rows = await env.DB.prepare('SELECT s.id, s.name, s.description, COALESCE(i.image_data, s.image_url) AS image_url, s.updated_at FROM site_sections s LEFT JOIN section_images i ON i.section_id = s.id ORDER BY s.updated_at ASC').all();
     return json({ sections: rows.results || [] }, 200, request);
   }
   let body;
@@ -442,13 +442,18 @@ async function handlePortalSections(request, env) {
     if (id === 'materials' || !body.name || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(id)) return errorResponse('بيانات القسم غير صالحة.', 400, request);
     const stateJson = JSON.stringify(EMPTY_STATE);
     try {
-      await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, String(body.name).trim().slice(0, 120), String(body.description || '').trim().slice(0, 500), String(body.imageUrl || '').trim().slice(0, 1000), stateJson, Math.floor(Date.now() / 1000)).run();
+      const image = String(body.imageUrl || '').trim();
+      if (image && !/^https?:\/\//i.test(image) && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(image)) return errorResponse('صورة القسم يجب أن تكون ملف صورة مرفوعًا أو رابطًا صالحًا.', 400, request);
+      if (image.length > 1200000) return errorResponse('حجم صورة القسم بعد الضغط كبير جدًا.', 413, request);
+      await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, String(body.name).trim().slice(0, 120), String(body.description || '').trim().slice(0, 500), /^https?:\/\//i.test(image) ? image.slice(0, 1000) : '', stateJson, Math.floor(Date.now() / 1000)).run();
+      if (image && !/^https?:\/\//i.test(image)) await env.DB.prepare('INSERT INTO section_images (section_id, image_data, updated_at) VALUES (?1, ?2, ?3)').bind(id, image, Math.floor(Date.now() / 1000)).run();
     } catch { return errorResponse('هذا القسم موجود مسبقًا أو بياناته غير صالحة.', 409, request); }
-    return json({ ok: true, section: { id, name: String(body.name).trim(), description: String(body.description || '').trim(), image_url: String(body.imageUrl || '').trim() } }, 201, request);
+    return json({ ok: true, section: { id, name: String(body.name).trim(), description: String(body.description || '').trim(), image_url: image } }, 201, request);
   }
   if (request.method === 'DELETE') {
     const id = normalizeSectionId(body.id);
     if (id === 'materials') return errorResponse('لا يمكن حذف قسم هندسة المواد.', 400, request);
+    await env.DB.prepare('DELETE FROM section_images WHERE section_id = ?1').bind(id).run();
     await env.DB.prepare('DELETE FROM site_sections WHERE id = ?1').bind(id).run();
     return json({ ok: true }, 200, request);
   }
