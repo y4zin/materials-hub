@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings, getCloudSchedule, saveCloudSchedule, portalSections, createPortalSection, updatePortalSection, deletePortalSection, type PortalSection } from './cloud';
+import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, hasStoredCloudToken, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings, getCloudSchedule, saveCloudSchedule, portalSections, createPortalSection, updatePortalSection, deletePortalSection, type PortalSection } from './cloud';
 import { DEFAULT_SCHEDULE, normalizeSchedule, SchedulePage, type WeeklySchedule } from './schedule';
 
 type PostStatus = 'draft' | 'published' | 'archived' | 'deleted';
@@ -171,32 +171,44 @@ export default function App() {
   const [scheduleError, setScheduleError] = useState('');
   useEffect(() => { if (!ACTIVE_SECTION_ID) return; void portalSections().then((items) => setSectionInfo(items.find((item) => item.id === ACTIVE_SECTION_ID) || null)).catch(() => undefined); }, []);
   useEffect(() => {
-    if (!ACTIVE_SECTION_ID) return;
+    if (!ACTIVE_SECTION_ID || mainSection !== 'schedule') return;
     let active = true;
+    setScheduleLoading(true);
+    setScheduleError('');
     void getCloudSchedule(ACTIVE_SECTION_ID).then((remote) => { if (active && remote) setSchedule(normalizeSchedule(remote)); })
       .catch((error) => { if (active) setScheduleError(error instanceof Error ? error.message : 'تعذر تحميل الجدول المشترك.'); })
       .finally(() => { if (active) setScheduleLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [mainSection]);
   useEffect(() => {
     const refreshSchedule = () => {
-      if (!ACTIVE_SECTION_ID || document.visibilityState === 'hidden') return;
+      if (!ACTIVE_SECTION_ID || mainSection !== 'schedule' || document.visibilityState === 'hidden') return;
       void getCloudSchedule(ACTIVE_SECTION_ID).then((remote) => { if (remote) setSchedule(normalizeSchedule(remote)); }).catch(() => undefined);
     };
     window.addEventListener('focus', refreshSchedule);
     document.addEventListener('visibilitychange', refreshSchedule);
     return () => { window.removeEventListener('focus', refreshSchedule); document.removeEventListener('visibilitychange', refreshSchedule); };
-  }, []);
+  }, [mainSection]);
   useEffect(() => {
     if (!ACTIVE_SECTION_ID) return;
     let active = true;
     void (async () => {
       try {
-        const auth = await currentAccount();
+        const hasToken = hasStoredCloudToken();
+        const [authResult, stateResult] = await Promise.allSettled([
+          currentAccount(),
+          cloudState(hasToken, ACTIVE_SECTION_ID),
+        ]);
         if (!active) return;
+        if (authResult.status === 'rejected') throw authResult.reason;
+        const auth = authResult.value;
         if (auth.account) setSession(auth.account);
         else setSession(null);
-        let remote = await cloudState(Boolean(auth.account), ACTIVE_SECTION_ID) as SharedState;
+        let remote: SharedState;
+        if (auth.account && !hasToken) remote = await cloudState(true, ACTIVE_SECTION_ID) as SharedState;
+        else if (!auth.account && hasToken) remote = await cloudState(false, ACTIVE_SECTION_ID) as SharedState;
+        else if (stateResult.status === 'fulfilled') remote = stateResult.value as SharedState;
+        else throw stateResult.reason;
         let migrationIssue = '';
         if (auth.account) {
           const alreadyMigrated = localStorage.getItem('materials-hub.migrated') === '1'; const migrated = alreadyMigrated ? null : legacyMigration(remote, legacyStateRef.current!);
@@ -302,8 +314,8 @@ export default function App() {
 }
 
 function SectionPortal() {
-  const [sections, setSections] = useState<PortalSection[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [sections, setSections] = useState<PortalSection[]>(() => readStorage<PortalSection[]>('materials-hub.portal-sections', []).map((section) => section.image_url?.startsWith('data:image/') ? { ...section, image_url: '' } : section));
+  const [loading, setLoading] = useState(() => !readStorage<PortalSection[]>('materials-hub.portal-sections', []).length);
   const [admin, setAdmin] = useState(false);
   const [adminLoginOpen, setAdminLoginOpen] = useState(false);
   const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
@@ -316,7 +328,12 @@ function SectionPortal() {
   const [imageProcessing, setImageProcessing] = useState(false);
 
   async function load() {
-    try { setSections(await portalSections()); setError(''); }
+    try {
+      const latest = await portalSections();
+      setSections(latest);
+      writeStorage('materials-hub.portal-sections', latest.map((section) => ({ ...section, image_url: section.image_url?.startsWith('data:image/') ? '' : section.image_url })));
+      setError('');
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'تعذر تحميل الأقسام.'); }
     finally { setLoading(false); }
   }
@@ -414,7 +431,7 @@ function SectionPortal() {
       <div className="portal-brand"><b>MAE</b><i></i><span>الجامعة المستنصرية<br/><strong>كلية الهندسة</strong></span></div>
       <button className="portal-admin-button" onClick={() => admin ? void leaveAdmin() : (setError(''), setPassword(''), setAdminLoginOpen(true))}>{admin ? 'إنهاء وضع المسؤول' : 'دخول المسؤول'} <span>◈</span></button>
     </header>
-    <div className="portal-hero"><img className="portal-hero-image" src={publicAsset('portal/campus.jpg')} alt="حرم كلية الهندسة في الجامعة المستنصرية" fetchPriority="high" decoding="async" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} /></div>
+    <div className="portal-hero"><picture><source srcSet={publicAsset('portal/campus.webp')} type="image/webp" /><img className="portal-hero-image" src={publicAsset('portal/campus.jpg')} alt="حرم كلية الهندسة في الجامعة المستنصرية" fetchPriority="high" decoding="async" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} /></picture></div>
     <main className="portal-content">
       {error && !adminLoginOpen && !admin && <div className="inline-warning" role="alert">{error}</div>}
       {loading ? <div className="portal-empty">جارٍ تحميل الأقسام...</div> : <div className="section-card-grid">{sections.map((section) => {

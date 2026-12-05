@@ -118,8 +118,16 @@ export function attachmentUrl(file: { dataUrl?: string; objectKey?: string; exte
   return file.externalUrl || file.dataUrl || (file.objectKey ? apiUrl(`/api/files/${encodeURIComponent(file.objectKey)}`) : '');
 }
 
+export function hasStoredCloudToken() {
+  return Boolean(currentToken());
+}
+
 export async function currentAccount(): Promise<{ account: Account | null; storage: string }> {
   if (!API_BASE) return { account: null, storage: 'local' };
+  if (!currentToken()) {
+    try { window.localStorage.removeItem(ACCOUNT_KEY); } catch { /* optional storage */ }
+    return { account: null, storage: 'cloudflare' };
+  }
   try {
     const result = await request<{ account: Account | null; storage: string }>('/api/auth/me');
     try {
