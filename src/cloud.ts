@@ -169,4 +169,15 @@ export async function resetCloudContent() {
   return request<{ ok: true; state: CloudState }>('/api/admin/reset-content', { method: 'POST' });
 }
 
+export async function getCloudSchedule() {
+  const result = await request<{ schedule: unknown | null }>('/api/schedule');
+  return result.schedule;
+}
+
+export async function saveCloudSchedule(schedule: unknown) {
+  return request<{ ok: true; schedule: unknown }>('/api/schedule', {
+    method: 'PUT', body: JSON.stringify({ schedule }),
+  });
+}
+
 export const configured = Boolean(API_BASE);

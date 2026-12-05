@@ -376,6 +376,77 @@ function isValidState(state) {
     && Array.isArray(state.notifications);
 }
 
+function isBoundedString(value, maxLength) {
+  return typeof value === 'string' && value.length <= maxLength;
+}
+
+function hasOnlyKeys(value, allowedKeys) {
+  return Object.keys(value).every((key) => allowedKeys.includes(key));
+}
+
+function isValidSchedule(schedule) {
+  if (!isObject(schedule)
+    || !hasOnlyKeys(schedule, ['academicYear', 'semester', 'studyType', 'stage', 'section', 'days'])
+    || !isBoundedString(schedule.academicYear, 40)
+    || !isBoundedString(schedule.semester, 40)
+    || !isBoundedString(schedule.studyType, 40)
+    || !isBoundedString(schedule.stage, 40)
+    || !isBoundedString(schedule.section, 40)
+    || !Array.isArray(schedule.days)
+    || schedule.days.length !== 5) return false;
+
+  return schedule.days.every((day) => {
+    if (!isObject(day)
+      || !hasOnlyKeys(day, ['id', 'label', 'lessons'])
+      || !isBoundedString(day.id, 40)
+      || !isBoundedString(day.label, 40)
+      || !Array.isArray(day.lessons)
+      || day.lessons.length > 6) return false;
+    for (let index = 0; index < day.lessons.length; index += 1) {
+      const lesson = day.lessons[index];
+      if (!isObject(lesson)
+        || !hasOnlyKeys(lesson, ['id', 'start', 'end', 'subject', 'instructor'])
+        || !isBoundedString(lesson.id, 40)
+        || !Number.isInteger(lesson.start)
+        || !Number.isInteger(lesson.end)
+        || lesson.start < 0
+        || lesson.start >= lesson.end
+        || lesson.end > 6
+        || !isBoundedString(lesson.subject, 100)
+        || !isBoundedString(lesson.instructor, 400)) return false;
+      for (let otherIndex = 0; otherIndex < index; otherIndex += 1) {
+        const other = day.lessons[otherIndex];
+        if (lesson.start < other.end && other.start < lesson.end) return false;
+      }
+    }
+    return true;
+  });
+}
+
+async function handleSchedule(request, env) {
+  if (request.method === 'GET') {
+    const state = await readState(env);
+    return json({ schedule: state.schedule ?? null }, 200, request);
+  }
+  if (!await validSession(request, env)) {
+    return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
+  }
+  const body = await readJson(request);
+  if (!isValidSchedule(body.schedule)) {
+    return errorResponse('بنية الجدول غير صالحة؛ تحقق من الأيام والدروس والحدود النصية والزمنية.', 400, request);
+  }
+  const state = await readState(env);
+  const nextState = { ...state, schedule: body.schedule };
+  const stateJson = JSON.stringify(nextState);
+  if (new TextEncoder().encode(stateJson).byteLength > MAX_BODY_BYTES) {
+    return errorResponse('حجم الحالة أكبر من حد قاعدة البيانات.', 413, request);
+  }
+  await env.DB.prepare(
+    'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
+  ).bind(stateJson, Math.floor(Date.now() / 1000)).run();
+  return json({ ok: true, schedule: body.schedule }, 200, request);
+}
+
 function objectKeys(state) {
   const keys = new Set();
   for (const post of state.posts || []) {
@@ -443,7 +514,12 @@ async function handleLogin(request, env) {
 async function handleResetContent(request, env) {
   if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
   const previousState = await readState(env);
-  const nextState = { subjects: previousState.subjects, posts: [], notifications: [] };
+  const nextState = {
+    subjects: previousState.subjects,
+    posts: [],
+    notifications: [],
+    ...(Object.prototype.hasOwnProperty.call(previousState, 'schedule') ? { schedule: previousState.schedule } : {}),
+  };
   await env.DB.prepare(
     'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
   ).bind(JSON.stringify(nextState), Math.floor(Date.now() / 1000)).run();
@@ -627,6 +703,7 @@ async function route(request, env) {
   if (method === 'POST' && path === '/api/auth/login') return handleLogin(request, env);
   if (method === 'POST' && path === '/api/auth/logout') return handleLogout(request, env);
   if (method === 'POST' && path === '/api/admin/reset-content') return handleResetContent(request, env);
+  if (path === '/api/schedule' && (method === 'GET' || method === 'PUT')) return handleSchedule(request, env);
   if (method === 'POST' && path === '/api/auth/change-password') {
     return handleChangePassword(request, env);
   }
@@ -658,16 +735,17 @@ async function route(request, env) {
     const incomingState = isValidState(body?.state) ? body.state : (isValidState(body) ? body : null); if (!incomingState) {
       return errorResponse('يجب أن تحتوي الحالة على مصفوفات subjects وposts وnotifications.', 400, request);
     }
+    const previousState = await readState(env);
     const storedState = {
       subjects: incomingState.subjects,
       posts: incomingState.posts,
       notifications: incomingState.notifications,
+      ...(Object.prototype.hasOwnProperty.call(previousState, 'schedule') ? { schedule: previousState.schedule } : {}),
     };
     const stateJson = JSON.stringify(storedState);
     if (new TextEncoder().encode(stateJson).byteLength > MAX_BODY_BYTES) {
       return errorResponse('حجم الحالة أكبر من حد قاعدة البيانات. احذف بعض المحتوى القديم أو قلّل حجمه.', 413, request);
     }
-    const previousState = await readState(env);
     const now = Math.floor(Date.now() / 1000);
     await env.DB.prepare(
       'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',

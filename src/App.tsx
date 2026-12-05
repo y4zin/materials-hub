@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings } from './cloud';
+import { attachmentUrl, changeCloudPassword, cloudState, currentAccount, loginCloud, logoutCloud, rememberedAccount, saveCloudState, resetCloudContent, saveTelegramSettings, telegramSettings, getCloudSchedule, saveCloudSchedule } from './cloud';
+import { DEFAULT_SCHEDULE, normalizeSchedule, SchedulePage, type WeeklySchedule } from './schedule';
 
 type PostStatus = 'draft' | 'published' | 'archived' | 'deleted';
 type Participation = 'individual' | 'group';
 type PublishMode = 'default' | 'image' | 'link';
-type MainSection = 'home' | 'archive' | 'updates';
+type MainSection = 'home' | 'archive' | 'updates' | 'schedule';
 type AdminTab = 'posts' | 'subjects' | 'notifications';
 type ViewFilter = 'current' | 'expired' | 'archived' | 'drafts' | 'deleted' | 'all';
 
@@ -157,6 +158,25 @@ export default function App() {
   const [deviceLabel, setDeviceLabel] = useState(detectDeviceLabel);
   useEffect(() => { const updateDevice = () => setDeviceLabel(detectDeviceLabel()); window.addEventListener('resize', updateDevice); window.addEventListener('orientationchange', updateDevice); return () => { window.removeEventListener('resize', updateDevice); window.removeEventListener('orientationchange', updateDevice); }; }, []);
   const [adminTab, setAdminTab] = useState<AdminTab>('posts'), [mainSection, setMainSection] = useState<MainSection>('home'), [toast, setToast] = useState(''), [tick, setTick] = useState(Date.now());
+  const [schedule, setSchedule] = useState<WeeklySchedule>(DEFAULT_SCHEDULE);
+  const [scheduleLoading, setScheduleLoading] = useState(true);
+  const [scheduleError, setScheduleError] = useState('');
+  useEffect(() => {
+    let active = true;
+    void getCloudSchedule().then((remote) => { if (active && remote) setSchedule(normalizeSchedule(remote)); })
+      .catch((error) => { if (active) setScheduleError(error instanceof Error ? error.message : 'تعذر تحميل الجدول المشترك.'); })
+      .finally(() => { if (active) setScheduleLoading(false); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    const refreshSchedule = () => {
+      if (document.visibilityState === 'hidden') return;
+      void getCloudSchedule().then((remote) => { if (remote) setSchedule(normalizeSchedule(remote)); }).catch(() => undefined);
+    };
+    window.addEventListener('focus', refreshSchedule);
+    document.addEventListener('visibilitychange', refreshSchedule);
+    return () => { window.removeEventListener('focus', refreshSchedule); document.removeEventListener('visibilitychange', refreshSchedule); };
+  }, []);
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -202,6 +222,17 @@ export default function App() {
   const publishedCount = posts.filter((post) => post.status === 'published').length;
   const studentUpdateCount = useMemo(() => getStudentVisibleNotifications(notifications, posts).length, [notifications, posts]);
   function notify(message: string) { setToast(message); window.setTimeout(() => setToast(''), 3500); }
+  async function saveSchedule(next: WeeklySchedule) {
+    try {
+      const result = await saveCloudSchedule(next);
+      setSchedule(normalizeSchedule(result.schedule));
+      setScheduleError('');
+      notify('حُفظ الجدول الدراسي لجميع المستخدمين.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'تعذر حفظ الجدول للجميع.');
+      throw error;
+    }
+  }
   function toggleWideLayout() { setWideMode((current) => { const next = !current; writeStorage('materials-hub.wide-layout', next); return next; }); }
   function toggleSavedPost(id: string) { const next = savedPostIds.includes(id) ? savedPostIds.filter((saved) => saved !== id) : [...savedPostIds, id]; setSavedPostIds(next); writeStorage('materials-hub.student-saved-posts', next); notify(next.includes(id) ? 'أُضيف المنشور إلى محفوظاتك على هذا الجهاز.' : 'أُزيل المنشور من محفوظاتك.'); }
   async function sharePost(post: Post) { const title = post.title || post.shareTitle || 'منشور هندسة المواد'; const text = `${post.category || 'محتوى'} · ${post.subject || 'هندسة المواد'}\n${title}${post.description ? `\n${post.description}` : ''}`; const url = window.location.href; try { const browserNavigator = navigator as Navigator & { share?: (data: { title: string; text: string; url: string }) => Promise<void> }; if (browserNavigator.share) { await browserNavigator.share({ title, text, url }); return; } await navigator.clipboard.writeText(`${text}\n${url}`); notify('نُسخت تفاصيل المنشور ورابط الموقع للمشاركة.'); } catch (error) { if (error instanceof Error && error.name === 'AbortError') return; notify('تعذرت المشاركة من هذا المتصفح.'); } }
@@ -240,9 +271,10 @@ export default function App() {
   function retryCloudSync() { if (!session) return notify('سجّل الدخول كممثل لإعادة محاولة حفظ المحتوى.'); syncSharedState({ subjects, posts, notifications }, 'اكتملت إعادة المزامنة مع قاعدة البيانات المشتركة.'); }
   async function resetContent() { if (!window.confirm('سيحذف هذا كل المنشورات والمسودات والأرشيف وسجل التحديثات والمرفقات. سيبقى حساب الممثل ودليل المواد وإعدادات Telegram. هل تريد المتابعة؟')) return; try { const result = await resetCloudContent(); const next = result.state as SharedState; setSubjects(next.subjects); setPosts([]); setNotifications([]); legacyStateRef.current = next; cacheLocalState(next); notify('تم تصفير محتوى الموقع. بقي الحساب وإعدادات Telegram محفوظين.'); } catch (error) { notify(error instanceof Error ? error.message : 'تعذر تصفير محتوى الموقع.'); } }
   return <div className={`app-shell ${wideMode ? 'wide-layout' : ''}`}>
-    <header className="topbar"><a className="brand" href="#content"><LogoMark /><span className="brand-copy"><strong>هندسة المواد</strong><small>MATERIALS ENGINEERING</small></span></a><nav className="corner-nav" aria-label="أقسام الموقع"><button className={mainSection === 'home' ? 'active' : ''} onClick={() => setMainSection('home')}>الرئيسية</button><button className={mainSection === 'archive' ? 'active' : ''} onClick={() => setMainSection('archive')}>الأرشيف <b>{posts.filter((post) => post.status === 'archived').length}</b></button><button className={mainSection === 'updates' ? 'active' : ''} onClick={() => setMainSection('updates')}>التحديثات <b>{session ? notifications.length : studentUpdateCount}</b></button><button type="button" className={`layout-toggle ${wideMode ? 'active' : ''}`} onClick={toggleWideLayout} aria-pressed={wideMode} aria-label={`تبديل العرض المتكيف؛ الجهاز المكتشف: ${deviceLabel}`} title={`الجهاز المكتشف: ${deviceLabel} · التصميم يتأقلم تلقائيًا مع حجم الشاشة`}><UiIcon name={wideMode ? 'compress' : 'expand'} />{wideMode ? 'عرض عادي' : 'توسيع العرض'}</button></nav><div className="topbar-meta"><span className="study-tag"><i />المرحلة الأولى</span>{session ? <><button className="user-chip" onClick={() => void logoutRepresentative()}><span className="avatar">{initials(session.name)}</span><span><b>{session.name}</b><small>تسجيل الخروج</small></span></button><button className="password-button" onClick={() => setPasswordOpen(true)}>تغيير كلمة المرور</button><button className="password-button" onClick={() => setTelegramOpen(true)}>إعدادات البوت</button></> : <button className="login-button" onClick={() => setAuthOpen(true)}><span>↗</span> دخول الممثل</button>}</div></header>
+    <header className="topbar"><a className="brand" href="#content"><LogoMark /><span className="brand-copy"><strong>هندسة المواد</strong><small>MATERIALS ENGINEERING</small></span></a><nav className="corner-nav" aria-label="أقسام الموقع"><button className={mainSection === 'home' ? 'active' : ''} onClick={() => setMainSection('home')}>الرئيسية</button><button className={mainSection === 'archive' ? 'active' : ''} onClick={() => setMainSection('archive')}>الأرشيف <b>{posts.filter((post) => post.status === 'archived').length}</b></button><button className={mainSection === 'updates' ? 'active' : ''} onClick={() => setMainSection('updates')}>التحديثات <b>{session ? notifications.length : studentUpdateCount}</b></button><button className={mainSection === 'schedule' ? 'active' : ''} onClick={() => setMainSection('schedule')}>الجدول الدراسي</button><button type="button" className={`layout-toggle ${wideMode ? 'active' : ''}`} onClick={toggleWideLayout} aria-pressed={wideMode} aria-label={`تبديل العرض المتكيف؛ الجهاز المكتشف: ${deviceLabel}`} title={`الجهاز المكتشف: ${deviceLabel} · التصميم يتأقلم تلقائيًا مع حجم الشاشة`}><UiIcon name={wideMode ? 'compress' : 'expand'} />{wideMode ? 'عرض عادي' : 'توسيع العرض'}</button></nav><div className="topbar-meta"><span className="study-tag"><i />المرحلة الأولى</span>{session ? <><button className="user-chip" onClick={() => void logoutRepresentative()}><span className="avatar">{initials(session.name)}</span><span><b>{session.name}</b><small>تسجيل الخروج</small></span></button><button className="password-button" onClick={() => setPasswordOpen(true)}>تغيير كلمة المرور</button><button className="password-button" onClick={() => setTelegramOpen(true)}>إعدادات البوت</button></> : <button className="login-button" onClick={() => setAuthOpen(true)}><span>↗</span> دخول الممثل</button>}</div></header>
     <main id="content" className="content-section compact-home">
       {cloudIssue && <div className="cloud-warning" role="alert"><b>تنبيه المزامنة</b><span>{cloudIssue}</span>{session && <button onClick={retryCloudSync}>إعادة المزامنة</button>}</div>}
+      {mainSection === 'schedule' && <SchedulePage schedule={schedule} isAdmin={Boolean(session)} loading={scheduleLoading} loadError={scheduleError} onSave={saveSchedule} />}
       {mainSection === 'updates' && <StudentUpdates notifications={notifications} posts={posts} onOpen={(post) => setSelectedPost(post)} isAdmin={Boolean(session)} fullPage />}
       {mainSection === 'archive' && <><div className="section-heading"><div><div className="eyebrow dark"><span />محفوظ للرجوع إليه</div><h1 className="site-title">أرشيف هندسة المواد</h1></div><div className="today-stamp"><span>منشورات مؤرشفة</span><b>{posts.filter((post) => post.status === 'archived').length}</b></div></div><PostFeed posts={visiblePosts} session={session} viewFilter={viewFilter} setViewFilter={setViewFilter} category={category} setCategory={setCategory} categories={categories} sort={sort} setSort={setSort} search={search} setSearch={setSearch} savedPostIds={savedPostIds} onToggleSaved={toggleSavedPost} onShare={sharePost} savedOnly={savedOnly} setSavedOnly={setSavedOnly} onOpen={setSelectedPost} onEdit={(post) => { setEditingPost(post); setEditorOpen(true); }} onArchive={(post) => changeStatus(post, 'archived')} onDelete={(post) => changeStatus(post, 'deleted')} onRestore={(post) => changeStatus(post, 'published')} archiveOnly /></>}
       {mainSection === 'home' && <><div className="section-heading"><div><div className="eyebrow dark"><span />المحتوى المنشور</div><h1 className="site-title">منشورات ومتطلبات هندسة المواد</h1></div><div className="today-stamp"><span>المحتوى المتاح للطلاب</span><b>{publishedCount} منشورًا</b></div></div><section className="overview-strip"><article className="overview-card overview-primary"><span className="overview-icon"><UiIcon name="stack" /></span><div><small>المحتوى المنشور</small><strong>{publishedCount}</strong><em>متطلبات فعالة للطلاب</em></div></article><article className="overview-card"><span className="overview-icon"><UiIcon name="book" /></span><div><small>دليل المواد</small><strong>{subjects.length}</strong><em>مواد وتدريسيون</em></div></article><article className="overview-card"><span className="overview-icon"><UiIcon name="bell" /></span><div><small>تحديثات الدفعة</small><strong>{session ? notifications.length : studentUpdateCount}</strong><em>عمليات مسجلة</em></div></article><article className="overview-card"><span className="overview-icon"><UiIcon name="archive" /></span><div><small>الأرشيف</small><strong>{posts.filter((post) => post.status === 'archived').length}</strong><em>منشورات محفوظة</em></div></article></section>

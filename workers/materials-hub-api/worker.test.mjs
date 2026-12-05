@@ -126,6 +126,17 @@ async function login(env) {
   return (await json(response)).token;
 }
 
+function sampleSchedule() {
+  return {
+    academicYear: '2026-2027', semester: 'الأول', studyType: 'صباحي', stage: 'الأولى', section: 'أ',
+    days: Array.from({ length: 5 }, (_, index) => ({
+      id: `day-${index + 1}`,
+      label: `اليوم ${index + 1}`,
+      lessons: index === 0 ? [{ id: 'lesson-1', start: 0, end: 2, subject: 'رياضيات', instructor: 'د. علي' }] : [],
+    })),
+  };
+}
+
 
 test('Telegram chat IDs normalize for public and private chats', () => {
   assert.equal(normalizeTelegramChatId('@MaterialsHub'), '@MaterialsHub');
@@ -225,4 +236,62 @@ test('files are chunked in D1, and draft attachments stay private', async () => 
   assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', token, body: state }), env)).status, 200);
   assert.equal(env.DB.fileObjects.size, 0);
   assert.equal(env.DB.fileChunks.size, 0);
+});
+
+test('schedule GET is public, starts empty, and returns a saved schedule', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const empty = await worker.fetch(req('/api/schedule'), env);
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await json(empty), { schedule: null });
+
+  const schedule = sampleSchedule();
+  assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule } }), env)).status, 401);
+  const token = await login(env);
+  const saved = await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule }, token }), env);
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await json(await worker.fetch(req('/api/schedule'), env))).schedule, schedule);
+  const stateAfterSave = await json(await worker.fetch(req('/api/state?scope=admin', { token }), env));
+  assert.deepEqual(stateAfterSave.subjects, [{ id: 's1', name: 'فيزياء المواد', instructor: 'أستاذ' }]);
+  assert.equal(stateAfterSave.posts.length, 3);
+  assert.equal(stateAfterSave.notifications.length, 2);
+});
+
+test('schedule PUT rejects overlapping lessons and excessive text lengths', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const token = await login(env);
+  const overlapping = sampleSchedule();
+  overlapping.days[0].lessons.push({ id: 'lesson-2', start: 1, end: 3, subject: 'فيزياء', instructor: 'د. سارة' });
+  const overlapResponse = await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: overlapping }, token }), env);
+  assert.equal(overlapResponse.status, 400);
+
+  const tooLong = sampleSchedule();
+  tooLong.days[0].lessons[0].subject = 'م'.repeat(101);
+  const lengthResponse = await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: tooLong }, token }), env);
+  assert.equal(lengthResponse.status, 400);
+
+  const instructorTooLong = sampleSchedule();
+  instructorTooLong.days[0].lessons[0].instructor = 'م'.repeat(401);
+  assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: instructorTooLong }, token }), env)).status, 400);
+
+  const unexpectedField = sampleSchedule();
+  unexpectedField.extraText = 'م'.repeat(5000);
+  assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule: unexpectedField }, token }), env)).status, 400);
+});
+
+test('legacy state saves and reset-content preserve the schedule', async () => {
+  const env = makeEnv(); env.DB.passwordHash = await hash(password);
+  const token = await login(env);
+  const schedule = sampleSchedule();
+  assert.equal((await worker.fetch(req('/api/schedule', { method: 'PUT', body: { schedule }, token }), env)).status, 200);
+
+  const oldClientState = { subjects: [], posts: [{ id: 'new', status: 'draft' }], notifications: [] };
+  assert.equal((await worker.fetch(req('/api/state', { method: 'PUT', body: oldClientState, token }), env)).status, 200);
+  assert.deepEqual((await json(await worker.fetch(req('/api/schedule'), env))).schedule, schedule);
+
+  const reset = await worker.fetch(req('/api/admin/reset-content', { method: 'POST', token }), env);
+  assert.equal(reset.status, 200);
+  const state = await json(await worker.fetch(req('/api/state?scope=admin', { token }), env));
+  assert.deepEqual(state.schedule, schedule);
+  assert.deepEqual(state.posts, []);
+  assert.deepEqual(state.notifications, []);
 });
