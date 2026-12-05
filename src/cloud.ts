@@ -2,6 +2,7 @@ type CloudState = { subjects: unknown[]; posts: unknown[]; notifications: unknow
 type Account = { username: string; name: string };
 type LoginPayload = { username: string; password: string };
 export type TelegramSettings = { configured: boolean; chatId: string; botTokenMasked: string };
+export type PortalSection = { id: string; name: string; description: string; image_url: string; updated_at?: number };
 type CloudAttachment = { name?: string; size?: number; type?: string; dataUrl?: string; objectKey?: string; externalUrl?: string; [key: string]: unknown };
 
 const TOKEN_KEY = 'materials-hub.api-token';
@@ -40,8 +41,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload;
 }
 
-export async function cloudState(admin = false): Promise<CloudState> {
-  return request<CloudState>(`/api/state${admin ? '?scope=admin' : ''}`);
+function sectionQuery(sectionId = 'materials', extra = '') {
+  const params = new URLSearchParams(extra.replace(/^\?/, ''));
+  if (sectionId) params.set('section', sectionId);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
+export async function cloudState(admin = false, sectionId = 'materials'): Promise<CloudState> {
+  return request<CloudState>(`/api/state${sectionQuery(sectionId, admin ? '?scope=admin' : '')}`);
 }
 
 async function uploadAttachment(attachment: CloudAttachment): Promise<string> {
@@ -63,7 +71,7 @@ async function removeUploadedFile(key: string) {
   await request<{ ok: true }>(`/api/files/${encodeURIComponent(key)}`, { method: 'DELETE' });
 }
 
-async function performSaveCloudState(state: CloudState): Promise<CloudState> {
+async function performSaveCloudState(state: CloudState, sectionId: string): Promise<CloudState> {
   const uploaded: string[] = [];
   try {
     const posts = [];
@@ -91,7 +99,7 @@ async function performSaveCloudState(state: CloudState): Promise<CloudState> {
       posts.push({ ...post, attachments: normalizedAttachments });
     }
     const normalizedState: CloudState = { ...state, posts };
-    await request<{ ok: true }>('/api/state', { method: 'PUT', body: JSON.stringify({ state: normalizedState }) });
+    await request<{ ok: true }>(`/api/state${sectionQuery(sectionId)}`, { method: 'PUT', body: JSON.stringify({ state: normalizedState }) });
     return normalizedState;
   } catch (error) {
     await Promise.all(uploaded.map((key) => removeUploadedFile(key).catch(() => undefined)));
@@ -100,8 +108,8 @@ async function performSaveCloudState(state: CloudState): Promise<CloudState> {
 }
 
 let saveQueue: Promise<void> = Promise.resolve();
-export function saveCloudState(state: CloudState): Promise<CloudState> {
-  const operation = saveQueue.then(() => performSaveCloudState(state));
+export function saveCloudState(state: CloudState, sectionId = 'materials'): Promise<CloudState> {
+  const operation = saveQueue.then(() => performSaveCloudState(state, sectionId));
   saveQueue = operation.then(() => undefined, () => undefined);
   return operation;
 }
@@ -155,29 +163,41 @@ export async function changeCloudPassword(currentPassword: string, newPassword: 
   });
 }
 
-export async function telegramSettings() {
-  return request<TelegramSettings>('/api/telegram/settings');
+export async function telegramSettings(sectionId = 'materials') {
+  return request<TelegramSettings>(`/api/telegram/settings${sectionQuery(sectionId)}`);
 }
 
-export async function saveTelegramSettings(payload: { botToken: string; chatId: string; currentPassword?: string }) {
-  return request<{ ok: true; settings: TelegramSettings }>('/api/telegram/settings', {
+export async function saveTelegramSettings(payload: { botToken: string; chatId: string; currentPassword?: string; sectionId?: string }) {
+  return request<{ ok: true; settings: TelegramSettings }>(`/api/telegram/settings${sectionQuery(payload.sectionId || 'materials')}`, {
     method: 'PUT', body: JSON.stringify(payload),
   });
 }
 
-export async function resetCloudContent() {
-  return request<{ ok: true; state: CloudState }>('/api/admin/reset-content', { method: 'POST' });
+export async function resetCloudContent(sectionId = 'materials') {
+  return request<{ ok: true; state: CloudState }>(`/api/admin/reset-content${sectionQuery(sectionId)}`, { method: 'POST' });
 }
 
-export async function getCloudSchedule() {
-  const result = await request<{ schedule: unknown | null }>('/api/schedule');
+export async function getCloudSchedule(sectionId = 'materials') {
+  const result = await request<{ schedule: unknown | null }>(`/api/schedule${sectionQuery(sectionId)}`);
   return result.schedule;
 }
 
-export async function saveCloudSchedule(schedule: unknown) {
-  return request<{ ok: true; schedule: unknown }>('/api/schedule', {
+export async function saveCloudSchedule(schedule: unknown, sectionId = 'materials') {
+  return request<{ ok: true; schedule: unknown }>(`/api/schedule${sectionQuery(sectionId)}`, {
     method: 'PUT', body: JSON.stringify({ schedule }),
   });
+}
+
+export async function portalSections() {
+  return (await request<{ sections: PortalSection[] }>('/api/portal/sections')).sections;
+}
+
+export async function createPortalSection(payload: { id: string; name: string; description: string; imageUrl: string; password: string }) {
+  return request<{ ok: true; section: PortalSection }>('/api/portal/sections', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function deletePortalSection(id: string, password: string) {
+  return request<{ ok: true }>('/api/portal/sections', { method: 'DELETE', body: JSON.stringify({ id, password }) });
 }
 
 export const configured = Boolean(API_BASE);

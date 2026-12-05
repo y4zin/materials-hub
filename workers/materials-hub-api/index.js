@@ -162,8 +162,9 @@ function telegramSettingsView(row) {
   return { configured: true, chatId: row.chat_id, botTokenMasked: '••••••••' };
 }
 
-async function readTelegramSettings(env) {
-  return env.DB.prepare('SELECT bot_token_encrypted, chat_id FROM telegram_settings WHERE id = 1 LIMIT 1').first();
+async function readTelegramSettings(env, sectionId = 'materials') {
+  if (sectionId === 'materials') return env.DB.prepare('SELECT bot_token_encrypted, chat_id FROM telegram_settings WHERE id = 1 LIMIT 1').first();
+  return env.DB.prepare('SELECT bot_token_encrypted, chat_id FROM section_telegram_settings WHERE section_id = ?1 LIMIT 1').bind(sectionId).first();
 }
 
 function normalizeTelegramChatId(value) {
@@ -177,15 +178,15 @@ function normalizeTelegramChatId(value) {
   return input;
 }
 
-async function handleTelegramSettings(request, env) {
+async function handleTelegramSettings(request, env, sectionId = 'materials') {
   if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
-  if (request.method === 'GET') return json(telegramSettingsView(await readTelegramSettings(env)), 200, request);
+  if (request.method === 'GET') return json(telegramSettingsView(await readTelegramSettings(env, sectionId)), 200, request);
   const body = await readJson(request);
   const rawChatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
   const chatId = normalizeTelegramChatId(rawChatId);
   const token = typeof body.botToken === 'string' ? body.botToken.trim() : '';
   const clearToken = body.clearBotToken === true;
-  const current = await readTelegramSettings(env);
+  const current = await readTelegramSettings(env, sectionId);
   if (!chatId && !current) return errorResponse('أدخل رابط أو يوزر المجموعة أو القناة.', 400, request);
   if (/^https?:\/\/t\.me\/(?:\+|joinchat\/)/i.test(rawChatId)) return errorResponse('رابط الدعوة الخاص لا يكشف معرف القناة للبوت. استخدم المعرّف الرقمي الذي يبدأ بـ -100.', 400, request);
   if (chatId && chatId.length > 180) return errorResponse('يوزر المجموعة أو القناة طويل جدًا.', 400, request);
@@ -205,9 +206,15 @@ async function handleTelegramSettings(request, env) {
   const encryptedToken = token ? await encryptTelegramToken(env, token) : current?.bot_token_encrypted;
   if (!encryptedToken) return errorResponse('توكن البوت غير مهيأ.', 400, request);
   const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare(
-    'INSERT INTO telegram_settings (id, bot_token_encrypted, chat_id, updated_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET bot_token_encrypted = excluded.bot_token_encrypted, chat_id = excluded.chat_id, updated_at = excluded.updated_at',
-  ).bind(encryptedToken, chatId || current.chat_id, now).run();
+  if (sectionId === 'materials') {
+    await env.DB.prepare(
+      'INSERT INTO telegram_settings (id, bot_token_encrypted, chat_id, updated_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET bot_token_encrypted = excluded.bot_token_encrypted, chat_id = excluded.chat_id, updated_at = excluded.updated_at',
+    ).bind(encryptedToken, chatId || current.chat_id, now).run();
+  } else {
+    await env.DB.prepare(
+      'INSERT INTO section_telegram_settings (section_id, bot_token_encrypted, chat_id, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(section_id) DO UPDATE SET bot_token_encrypted = excluded.bot_token_encrypted, chat_id = excluded.chat_id, updated_at = excluded.updated_at',
+    ).bind(sectionId, encryptedToken, chatId || current.chat_id, now).run();
+  }
 try {
 const webhookToken = token || (encryptedToken ? await decryptTelegramToken(env, encryptedToken) : '');
 if (webhookToken) {
@@ -342,9 +349,9 @@ function detectSiteChanges(previous, next) {
 }
 
 
-async function sendTelegramChanges(env, changes) {
+async function sendTelegramChanges(env, changes, sectionId = 'materials') {
   if (!changes.length) return { sent: 0, configured: false };
-  const settings = await readTelegramSettings(env);
+  const settings = await readTelegramSettings(env, sectionId);
   if (!settings) return { sent: 0, configured: false };
   const token = await decryptTelegramToken(env, settings.bot_token_encrypted);
   let sent = 0;
@@ -356,7 +363,7 @@ async function sendTelegramChanges(env, changes) {
       body.reply_markup = {
         inline_keyboard: [[{
           text: 'عرض المنشور داخل البوت',
-          url: `https://y4zin.github.io/materials-hub/?post=${encodeURIComponent(change.postId)}`,
+          url: `https://y4zin.github.io/materials-hub/?section=${encodeURIComponent(sectionId)}&post=${encodeURIComponent(change.postId)}`,
         }]],
       };
     }
@@ -389,6 +396,63 @@ function isValidState(state) {
     && Array.isArray(state.subjects)
     && Array.isArray(state.posts)
     && Array.isArray(state.notifications);
+}
+
+function normalizeSectionId(value) {
+  const id = String(value || 'materials').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{1,39}$/.test(id) ? id : 'materials';
+}
+
+function sectionIdFromRequest(request) {
+  return normalizeSectionId(new URL(request.url).searchParams.get('section'));
+}
+
+async function readSectionState(env, sectionId) {
+  if (sectionId === 'materials') return readState(env);
+  const row = await env.DB.prepare('SELECT state_json FROM site_sections WHERE id = ?1 LIMIT 1').bind(sectionId).first();
+  if (!row) return EMPTY_STATE;
+  try { const state = JSON.parse(row.state_json); return isValidState(state) ? state : EMPTY_STATE; } catch { return EMPTY_STATE; }
+}
+
+async function writeSectionState(env, sectionId, state) {
+  const stateJson = JSON.stringify(state);
+  const now = Math.floor(Date.now() / 1000);
+  if (sectionId === 'materials') {
+    await env.DB.prepare('INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at').bind(stateJson, now).run();
+  } else {
+    await env.DB.prepare('UPDATE site_sections SET state_json = ?1, updated_at = ?2 WHERE id = ?3').bind(stateJson, now, sectionId).run();
+  }
+}
+
+function portalPasswordMatches(request, body = null, env) {
+  const supplied = request.headers.get('X-Portal-Password') || body?.password || '';
+  return supplied === (env.PORTAL_ADMIN_PASSWORD || 'TOT');
+}
+
+async function handlePortalSections(request, env) {
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare('SELECT id, name, description, image_url, updated_at FROM site_sections ORDER BY updated_at ASC').all();
+    return json({ sections: rows.results || [] }, 200, request);
+  }
+  let body;
+  try { body = await readJson(request); } catch (error) { return errorResponse(error.message, error.status || 400, request); }
+  if (!portalPasswordMatches(request, body, env)) return errorResponse('كلمة مرور المسؤول غير صحيحة.', 403, request);
+  if (request.method === 'POST') {
+    const id = normalizeSectionId(body.id || body.slug);
+    if (id === 'materials' || !body.name || !/^[a-z0-9][a-z0-9-]{1,39}$/.test(id)) return errorResponse('بيانات القسم غير صالحة.', 400, request);
+    const stateJson = JSON.stringify(EMPTY_STATE);
+    try {
+      await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, String(body.name).trim().slice(0, 120), String(body.description || '').trim().slice(0, 500), String(body.imageUrl || '').trim().slice(0, 1000), stateJson, Math.floor(Date.now() / 1000)).run();
+    } catch { return errorResponse('هذا القسم موجود مسبقًا أو بياناته غير صالحة.', 409, request); }
+    return json({ ok: true, section: { id, name: String(body.name).trim(), description: String(body.description || '').trim(), image_url: String(body.imageUrl || '').trim() } }, 201, request);
+  }
+  if (request.method === 'DELETE') {
+    const id = normalizeSectionId(body.id);
+    if (id === 'materials') return errorResponse('لا يمكن حذف قسم هندسة المواد.', 400, request);
+    await env.DB.prepare('DELETE FROM site_sections WHERE id = ?1').bind(id).run();
+    return json({ ok: true }, 200, request);
+  }
+  return errorResponse('المسار غير موجود.', 404, request);
 }
 
 function isBoundedString(value, maxLength) {
@@ -438,9 +502,9 @@ function isValidSchedule(schedule) {
   });
 }
 
-async function handleSchedule(request, env) {
+async function handleSchedule(request, env, sectionId = sectionIdFromRequest(request)) {
   if (request.method === 'GET') {
-    const state = await readState(env);
+    const state = await readSectionState(env, sectionId);
     return json({ schedule: state.schedule ?? null }, 200, request);
   }
   if (!await validSession(request, env)) {
@@ -450,15 +514,13 @@ async function handleSchedule(request, env) {
   if (!isValidSchedule(body.schedule)) {
     return errorResponse('بنية الجدول غير صالحة؛ تحقق من الأيام والدروس والحدود النصية والزمنية.', 400, request);
   }
-  const state = await readState(env);
+  const state = await readSectionState(env, sectionId);
   const nextState = { ...state, schedule: body.schedule };
   const stateJson = JSON.stringify(nextState);
   if (new TextEncoder().encode(stateJson).byteLength > MAX_BODY_BYTES) {
     return errorResponse('حجم الحالة أكبر من حد قاعدة البيانات.', 413, request);
   }
-  await env.DB.prepare(
-    'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
-  ).bind(stateJson, Math.floor(Date.now() / 1000)).run();
+  await writeSectionState(env, sectionId, nextState);
   return json({ ok: true, schedule: body.schedule }, 200, request);
 }
 
@@ -526,18 +588,16 @@ async function handleLogin(request, env) {
   return json({ account: ACCOUNT, token, storage: 'cloudflare' }, 200, request);
 }
 
-async function handleResetContent(request, env) {
+async function handleResetContent(request, env, sectionId = sectionIdFromRequest(request)) {
   if (!await validSession(request, env)) return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
-  const previousState = await readState(env);
+  const previousState = await readSectionState(env, sectionId);
   const nextState = {
     subjects: previousState.subjects,
     posts: [],
     notifications: [],
     ...(Object.prototype.hasOwnProperty.call(previousState, 'schedule') ? { schedule: previousState.schedule } : {}),
   };
-  await env.DB.prepare(
-    'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
-  ).bind(JSON.stringify(nextState), Math.floor(Date.now() / 1000)).run();
+  await writeSectionState(env, sectionId, nextState);
   await deleteUnusedFiles(env, previousState, nextState);
   return json({ ok: true, state: nextState }, 200, request);
 }
@@ -717,13 +777,16 @@ async function route(request, env) {
   }
   if (method === 'POST' && path === '/api/auth/login') return handleLogin(request, env);
   if (method === 'POST' && path === '/api/auth/logout') return handleLogout(request, env);
-  if (method === 'POST' && path === '/api/admin/reset-content') return handleResetContent(request, env);
-  if (path === '/api/schedule' && (method === 'GET' || method === 'PUT')) return handleSchedule(request, env);
+  if (method === 'POST' && path === '/api/admin/reset-content') return handleResetContent(request, env, sectionIdFromRequest(request));
+  if (path === '/api/schedule' && (method === 'GET' || method === 'PUT')) return handleSchedule(request, env, sectionIdFromRequest(request));
   if (method === 'POST' && path === '/api/auth/change-password') {
     return handleChangePassword(request, env);
   }
   if (path === '/api/telegram/settings' && (method === 'GET' || method === 'PUT')) {
-    return handleTelegramSettings(request, env);
+    return handleTelegramSettings(request, env, sectionIdFromRequest(request));
+  }
+  if (path === '/api/portal/sections' && (method === 'GET' || method === 'POST' || method === 'DELETE')) {
+    return handlePortalSections(request, env);
   }
   if (method === 'POST' && path === '/api/telegram/webhook') {
     return handleTelegramWebhook(request, env);
@@ -739,7 +802,7 @@ async function route(request, env) {
     if (admin && !await validSession(request, env)) {
       return errorResponse('جلسة غير صالحة أو منتهية.', 401, request);
     }
-    const state = await readState(env);
+    const state = await readSectionState(env, sectionIdFromRequest(request));
     return json(admin ? state : publicState(state), 200, request);
   }
   if (method === 'PUT' && path === '/api/state') {
@@ -750,7 +813,8 @@ async function route(request, env) {
     const incomingState = isValidState(body?.state) ? body.state : (isValidState(body) ? body : null); if (!incomingState) {
       return errorResponse('يجب أن تحتوي الحالة على مصفوفات subjects وposts وnotifications.', 400, request);
     }
-    const previousState = await readState(env);
+    const sectionId = sectionIdFromRequest(request);
+    const previousState = await readSectionState(env, sectionId);
     const storedState = {
       subjects: incomingState.subjects,
       posts: incomingState.posts,
@@ -762,14 +826,12 @@ async function route(request, env) {
       return errorResponse('حجم الحالة أكبر من حد قاعدة البيانات. احذف بعض المحتوى القديم أو قلّل حجمه.', 413, request);
     }
     const now = Math.floor(Date.now() / 1000);
-    await env.DB.prepare(
-      'INSERT INTO site_state (id, state_json, updated_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at',
-    ).bind(stateJson, now).run();
+    await writeSectionState(env, sectionId, storedState);
     // أرسل الإشعار فور تثبيت الحالة؛ تنظيف الملفات القديمة لا يجب أن يؤخر Telegram.
     const changes = detectSiteChanges(previousState, storedState);
     let telegram = { sent: 0, configured: false };
     if (changes.length) {
-      try { telegram = await sendTelegramChanges(env, changes); }
+      try { telegram = await sendTelegramChanges(env, changes, sectionId); }
       catch { telegram = { sent: 0, configured: true, failed: true }; }
     }
     await deleteUnusedFiles(env, previousState, storedState);
