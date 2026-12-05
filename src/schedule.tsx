@@ -145,8 +145,9 @@ function validateSchedule(schedule: WeeklySchedule): string {
   return '';
 }
 
-export function SchedulePage({ schedule, isAdmin, loading, loadError, onSave }: {
+export function SchedulePage({ schedule, sectionName = '', isAdmin, loading, loadError, onSave }: {
   schedule: WeeklySchedule;
+  sectionName?: string;
   isAdmin: boolean;
   loading: boolean;
   loadError: string;
@@ -158,7 +159,10 @@ export function SchedulePage({ schedule, isAdmin, loading, loadError, onSave }: 
   const [saving, setSaving] = useState(false);
   const [editorError, setEditorError] = useState('');
   const todayId = currentBaghdadDay(now);
-  const displayed = editing ? working : schedule;
+  const sectionSchedule = sectionName && sectionName !== DEFAULT_SCHEDULE.department && schedule === DEFAULT_SCHEDULE
+    ? { ...schedule, department: sectionName, days: schedule.days.map((day) => ({ ...day, lessons: [] })) }
+    : schedule;
+  const displayed = editing ? working : sectionSchedule;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -166,13 +170,13 @@ export function SchedulePage({ schedule, isAdmin, loading, loadError, onSave }: 
   }, []);
 
   function startEditing() {
-    setWorking(cloneSchedule(schedule));
+    setWorking(cloneSchedule(sectionSchedule));
     setEditorError('');
     setEditing(true);
   }
 
   function cancelEditing() {
-    setWorking(cloneSchedule(schedule));
+    setWorking(cloneSchedule(sectionSchedule));
     setEditorError('');
     setEditing(false);
   }
