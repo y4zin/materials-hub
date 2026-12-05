@@ -242,3 +242,4 @@ button:active:not(:disabled){transform:translateY(1px)}
 @media(prefers-reduced-motion:reduce){.schedule-today-badge.is-active .schedule-live-dot,.schedule-today-cell{animation:none}}
 
 @media(max-width:600px){.corner-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.corner-nav button{min-width:0;padding:7px 3px;font-size:9px;line-height:1.35;white-space:normal}.topbar{margin-bottom:72px}}
+.duration-fields{display:grid;gap:8px}.duration-fields>div{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.duration-fields label{display:flex;flex-direction:column;gap:6px}.duration-fields small{color:var(--v2-muted);font-size:9px}.duration-fields input[type=number]{direction:ltr;text-align:center}

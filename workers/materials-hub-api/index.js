@@ -322,20 +322,22 @@ function detectSiteChanges(previous, next) {
   for (const post of next.posts || []) {
     if (!post?.id) continue;
     const old = oldPosts.get(post.id);
+    let text = '';
     if (!old && post.status === 'published') {
-      changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+      text = ['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n');
     } else if (old && old.status !== 'published' && post.status === 'published') {
-      changes.push(['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
+      text = ['تم نشر منشور', [`تم نشر «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n');
     } else if (old && old.status !== post.status && post.status === 'archived') {
-      changes.push(['تمت أرشفة منشور', [`تمت أرشفة «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
-    } else if (old && old.status !== post.status && post.status === 'deleted') {
-      changes.push(['تم حذف منشور', [`تم حذف «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n'));
-    } else if (old && old.status === post.status && old.updatedAt !== post.updatedAt) {
+      text = ['تمت أرشفة منشور', [`تمت أرشفة «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n');
+    } else if (old && old.status !== post.status && post.status !== 'deleted' && post.status !== 'draft' && old.status !== 'draft') {
+      text = ['تم تحديث حالة منشور', [`تم تحديث «${postLabel(post)}»`, ...postDetails(post)].join('\n')].join('\n');
+    } else if (old && old.status === post.status && old.status !== 'draft' && old.updatedAt !== post.updatedAt) {
       const fields = changedFields(old, post);
-      if (fields.length) changes.push([post.status === 'draft' ? 'تم تعديل مسودة' : 'تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n'));
+      if (fields.length) text = [post.status === 'archived' ? 'تم تعديل منشور مؤرشف' : 'تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n');
     }
+    if (text) changes.push({ text, postId: post.status === 'deleted' || post.status === 'draft' ? null : post.id });
   }
-  if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push('تم تعديل دليل المواد والتدريسيين');
+  if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push({ text: 'تم تعديل دليل المواد والتدريسيين', postId: null });
   return changes;
 }
 
@@ -345,17 +347,30 @@ async function sendTelegramChanges(env, changes) {
   const settings = await readTelegramSettings(env);
   if (!settings) return { sent: 0, configured: false };
   const token = await decryptTelegramToken(env, settings.bot_token_encrypted);
-  const botFooter = 'للدخول إلى البوت: @MaterialsHubbot';
-  const message = changes.map((change) => `${change}\n${botFooter}`).join('\n\n').slice(0, 3900);
-  const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: settings.chat_id, text: message }),
-  });
-  if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
-  const result = await response.json().catch(() => null);
-  if (!result?.ok) throw new Error('Telegram rejected the message');
-  return { sent: changes.length, configured: true };
+  let sent = 0;
+  for (const change of changes) {
+    const botFooter = 'للدخول إلى البوت: @MaterialsHubbot';
+    const message = `${change.text}\n${botFooter}`.slice(0, 3900);
+    const body = { chat_id: settings.chat_id, text: message };
+    if (change.postId) {
+      body.reply_markup = {
+        inline_keyboard: [[{
+          text: 'عرض المنشور داخل البوت',
+          url: `https://y4zin.github.io/materials-hub/?post=${encodeURIComponent(change.postId)}`,
+        }]],
+      };
+    }
+    const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
+    const result = await response.json().catch(() => null);
+    if (!result?.ok) throw new Error('Telegram rejected the message');
+    sent += 1;
+  }
+  return { sent, configured: true };
 }
 
 async function readState(env) {
