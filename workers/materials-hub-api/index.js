@@ -229,50 +229,66 @@ body: JSON.stringify({ url: webhookUrl }),
   return json({ ok: true, settings: telegramSettingsView({ chat_id: chatId || current.chat_id }) }, 200, request);
 }
 
+async function findPublishedAttachment(env, fileKey) {
+  const sources = [{ sectionId: 'materials', state: await readState(env) }];
+  const rows = await env.DB.prepare('SELECT id, state_json FROM site_sections').all();
+  for (const row of rows.results || []) {
+    try {
+      const state = JSON.parse(row.state_json);
+      if (isValidState(state)) sources.push({ sectionId: row.id, state });
+    } catch {}
+  }
+  for (const source of sources) {
+    for (const post of source.state.posts || []) {
+      if (!post || !['published', 'archived'].includes(post.status) || !Array.isArray(post.attachments)) continue;
+      const index = post.attachments.findIndex((attachment) => attachment?.objectKey === fileKey);
+      if (index >= 0) return { sectionId: source.sectionId, post, attachment: post.attachments[index], index };
+    }
+  }
+  return null;
+}
+
+async function sendTelegramFileToChat(env, request, chatId, fileKey) {
+  if (!FILE_KEY_PATTERN.test(fileKey)) return { sent: false, token: '' };
+  const found = await findPublishedAttachment(env, fileKey);
+  if (!found) return { sent: false, token: '' };
+  const settings = await readTelegramSettings(env, found.sectionId);
+  if (!settings?.bot_token_encrypted) return { sent: false, token: '' };
+  const token = await decryptTelegramToken(env, settings.bot_token_encrypted);
+  const fileResponse = await handleFileRead(new Request(new URL(`/api/files/${fileKey}?download=1`, request.url), { headers: { Origin: new URL(request.url).origin } }), env, fileKey);
+  if (!fileResponse.ok) return { sent: false, token };
+  const blob = await fileResponse.blob();
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('document', blob, String(found.attachment?.name || 'attachment'));
+  form.append('caption', `تم إرسال الملف: ${escapeTelegramText(found.attachment?.name || 'مرفق')}`.slice(0, 1000));
+  const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendDocument`, { method: 'POST', body: form });
+  const result = await response.json().catch(() => null);
+  return { sent: response.ok && Boolean(result?.ok), token };
+}
+
 async function handleTelegramWebhook(request, env) {
   let update;
-  try {
-    update = await request.json();
-  } catch {
-    return json({ ok: true }, 200, request);
-  }
+  try { update = await request.json(); } catch { return json({ ok: true }, 200, request); }
   const message = update?.message;
   const text = typeof message?.text === 'string' ? message.text.trim() : '';
   if (message?.chat?.id && text.startsWith('/start')) {
+    const payload = text.slice('/start'.length).trim();
+    if (payload.startsWith('file_')) {
+      try {
+        const delivery = await sendTelegramFileToChat(env, request, message.chat.id, payload.slice(5));
+        if (delivery.token) {
+          await fetch(`https://api.telegram.org/bot${encodeURIComponent(delivery.token)}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: message.chat.id, text: delivery.sent ? 'تم إرسال الملف كاملًا كمرفق داخل المحادثة.' : 'تعذر العثور على الملف أو انتهت صلاحيته.' }) });
+        }
+      } catch {}
+      return json({ ok: true }, 200, request);
+    }
     let token = '';
-    try {
-      const settings = await readTelegramSettings(env);
-      if (settings?.bot_token_encrypted) {
-        token = await decryptTelegramToken(env, settings.bot_token_encrypted);
-      }
-    } catch {
-      token = '';
-    }
-    if (!token && env.TELEGRAM_BOT_TOKEN) {
-      token = env.TELEGRAM_BOT_TOKEN;
-    }
+    try { const settings = await readTelegramSettings(env); if (settings?.bot_token_encrypted) token = await decryptTelegramToken(env, settings.bot_token_encrypted); } catch { token = ''; }
+    if (!token && env.TELEGRAM_BOT_TOKEN) token = env.TELEGRAM_BOT_TOKEN;
     if (token) {
       const webAppUrl = env.WEB_APP_URL || 'https://y4zin.github.io/materials-hub/';
-      try {
-        await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: message.chat.id,
-            text: 'Open Materials Hub',
-            reply_markup: {
-              inline_keyboard: [
-                [
-                  {
-                    text: 'Open App',
-                    web_app: { url: webAppUrl },
-                  },
-                ],
-              ],
-            },
-          }),
-        });
-      } catch {}
+      try { await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: message.chat.id, text: 'Open Materials Hub', reply_markup: { inline_keyboard: [[{ text: 'Open App', web_app: { url: webAppUrl } }]] } }) }); } catch {}
     }
   }
   return json({ ok: true }, 200, request);
@@ -342,7 +358,7 @@ function detectSiteChanges(previous, next) {
       const fields = changedFields(old, post);
       if (fields.length) text = [post.status === 'archived' ? 'تم تعديل منشور مؤرشف' : 'تم تعديل منشور', [`تم تعديل «${postLabel(post)}»`, `التاريخ: ${telegramDate(post.updatedAt)}`, ...fields].join('\n')].join('\n');
     }
-    if (text) changes.push({ text, postId: post.status === 'deleted' || post.status === 'draft' ? null : post.id });
+    if (text) changes.push({ text, postId: post.status === 'deleted' || post.status === 'draft' ? null : post.id, post: post.status === 'deleted' || post.status === 'draft' ? null : post });
   }
   if (JSON.stringify(previous.subjects || []) !== JSON.stringify(next.subjects || [])) changes.push({ text: 'تم تعديل دليل المواد والتدريسيين', postId: null });
   return changes;
@@ -360,11 +376,15 @@ async function sendTelegramChanges(env, changes, sectionId = 'materials') {
     const message = `${change.text}\n${botFooter}`.slice(0, 3900);
     const body = { chat_id: settings.chat_id, text: message };
     if (change.postId) {
+      const fileButtons = (change.post?.attachments || []).filter((attachment) => FILE_KEY_PATTERN.test(attachment?.objectKey || '')).map((attachment) => ({
+        text: `إرسال الملف: ${String(attachment.name || 'مرفق').slice(0, 28)}`,
+        url: `https://t.me/MaterialsHubbot?start=file_${attachment.objectKey}`,
+      }));
       body.reply_markup = {
         inline_keyboard: [[{
           text: 'عرض المنشور داخل البوت',
           url: `https://y4zin.github.io/materials-hub/?section=${encodeURIComponent(sectionId)}&post=${encodeURIComponent(change.postId)}`,
-        }]],
+        }], ...fileButtons.map((button) => [button])],
       };
     }
     const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
@@ -753,11 +773,8 @@ async function handleFileRead(request, env, key) {
   if (!FILE_KEY_PATTERN.test(key)) return errorResponse('الملف غير موجود.', 404, request);
   const state = await readState(env);
   const admin = await validSession(request, env);
-  const attached = state.posts.some((post) => {
-    if (!post || !Array.isArray(post.attachments)) return false;
-    const visible = admin || post.status === 'published' || post.status === 'archived';
-    return visible && post.attachments.some((attachment) => attachment?.objectKey === key);
-  });
+  const publishedAttachment = await findPublishedAttachment(env, key);
+  const attached = Boolean(publishedAttachment) || (admin && state.posts.some((post) => Array.isArray(post.attachments) && post.attachments.some((attachment) => attachment?.objectKey === key)));
   if (!attached) return errorResponse('الملف غير موجود.', 404, request);
   const file = await env.DB.prepare(
     'SELECT file_name, content_type, size_bytes FROM site_files WHERE file_id = ?1 LIMIT 1',
@@ -790,11 +807,7 @@ async function handleFileRead(request, env, key) {
   const name = String(file.file_name || key).replace(/[\r\n\0]/g, '_').slice(0, 180);
   const encodedName = encodeURIComponent(name).replace(/'/g, '%27');
   headers.set('Content-Disposition', `${safeInline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodedName}`);
-  const isPublic = state.posts.some((post) =>
-    post && (post.status === 'published' || post.status === 'archived')
-      && Array.isArray(post.attachments)
-      && post.attachments.some((attachment) => attachment?.objectKey === key),
-  );
+  const isPublic = Boolean(publishedAttachment);
   headers.set('Cache-Control', isPublic ? 'public, max-age=3600' : 'private, no-store');
   headers.set('Access-Control-Expose-Headers', 'Content-Disposition');
   headers.set('Content-Security-Policy', "frame-ancestors 'self' https://y4zin.github.io http://localhost:3000 http://127.0.0.1:3000");
