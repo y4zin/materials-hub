@@ -272,13 +272,20 @@ async function handleTelegramWebhook(request, env) {
   try { update = await request.json(); } catch { return json({ ok: true }, 200, request); }
   const message = update?.message;
   const text = typeof message?.text === 'string' ? message.text.trim() : '';
-  if (message?.chat?.id && text.startsWith('/start')) {
-    const payload = text.slice('/start'.length).trim();
-    if (payload.startsWith('file_')) {
+  const startMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i);
+  if (message?.chat?.id && startMatch) {
+    const payload = String(startMatch[1] || '').trim();
+    if (payload.toLowerCase().startsWith('file_')) {
+      const fileKey = decodeURIComponent(payload.slice(5)).trim();
       try {
-        const delivery = await sendTelegramFileToChat(env, request, message.chat.id, payload.slice(5));
-        if (delivery.token) {
-          await fetch(`https://api.telegram.org/bot${encodeURIComponent(delivery.token)}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: message.chat.id, text: delivery.sent ? 'تم إرسال الملف كاملًا كمرفق داخل المحادثة.' : 'تعذر العثور على الملف أو انتهت صلاحيته.' }) });
+        const delivery = await sendTelegramFileToChat(env, request, message.chat.id, fileKey);
+        let token = delivery.token;
+        if (!token) {
+          const settings = await readTelegramSettings(env, 'materials');
+          if (settings?.bot_token_encrypted) token = await decryptTelegramToken(env, settings.bot_token_encrypted);
+        }
+        if (token) {
+          await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: message.chat.id, text: delivery.sent ? 'تم إرسال الملف كاملًا كمرفق داخل المحادثة.' : 'تعذر العثور على الملف أو انتهت صلاحيته.' }) });
         }
       } catch {}
       return json({ ok: true }, 200, request);

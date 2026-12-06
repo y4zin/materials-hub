@@ -106,6 +106,18 @@ function legacyMigration(remote: SharedState, legacy: SharedState): SharedState 
 }
 function cacheLocalState(state: SharedState) { writeStorage(STORAGE.subjects, state.subjects); writeStorage(STORAGE.posts, state.posts); writeStorage(STORAGE.notifications, state.notifications); }
 function normalizeSubjects(): Subject[] { const removed = new Set(readStorage<string[]>(STORAGE.removedSubjects, [])); const saved = readStorage<unknown>(STORAGE.subjects, []); const converted = Array.isArray(saved) ? saved.map((item, index) => typeof item === 'string' ? { id: `custom-${index}`, name: item, instructor: '' } : item as Subject) : []; const extra = converted.filter((item) => !defaultSubjects.some((base) => base.name === item.name)); return [...defaultSubjects.filter((item) => !removed.has(item.id)), ...extra.filter((item) => !removed.has(item.id))]; }
+function normalizeRemoteSubjects(value: unknown, useDefaults: boolean): Subject[] {
+  const list = Array.isArray(value) ? value : [];
+  const normalized = list.map((item, index) => {
+    if (typeof item === 'string') return { id: `remote-${index}`, name: item.trim(), instructor: '' };
+    if (!item || typeof item !== 'object') return null;
+    const raw = item as Partial<Subject>;
+    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    if (!name) return null;
+    return { id: typeof raw.id === 'string' && raw.id ? raw.id : `remote-${index}`, name, instructor: typeof raw.instructor === 'string' ? raw.instructor : '' };
+  }).filter((item): item is Subject => Boolean(item));
+  return useDefaults && normalized.length === 0 ? defaultSubjects : normalized;
+}
 function formatDate(value: string, time = false) { if (!value) return 'غير محدد'; const date = new Date(value); if (Number.isNaN(date.getTime())) return 'غير محدد'; return new Intl.DateTimeFormat('ar-IQ', { timeZone: 'Asia/Baghdad', year: 'numeric', month: 'long', day: 'numeric', ...(time ? { hour: 'numeric', minute: '2-digit', hour12: true } : {}) }).format(date); }
 function remaining(value: string) { if (!value) return ''; const diff = new Date(value).getTime() - Date.now(); if (Number.isNaN(diff)) return ''; if (diff <= 0) return 'انتهى الموعد'; const d = Math.floor(diff / 86400000), h = Math.floor((diff % 86400000) / 3600000), m = Math.floor((diff % 3600000) / 60000), s = Math.floor((diff % 60000) / 1000); return `${d ? `${d} يوم و` : ''}${h} ساعة و${m} دقيقة و${s} ثانية`; }
 function initials(name: string) { return name.trim().slice(0, 1) || 'م'; }
@@ -217,12 +229,12 @@ export default function App() {
             try { remote = await persistSharedState(migrated); }
             catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; }
           }
-          const synced = { ...remote, subjects: ACTIVE_SECTION_ID === 'materials' && !remote.subjects.length ? defaultSubjects : remote.subjects };
+          const synced = { ...remote, subjects: normalizeRemoteSubjects(remote.subjects, ACTIVE_SECTION_ID === 'materials') };
           if (!migrationIssue) { try { localStorage.setItem('materials-hub.migrated', '1'); } catch {} } legacyStateRef.current = synced; latestStateRef.current = synced;
           cacheLocalState(synced);
         }
         if (!active) return;
-        setSubjects(ACTIVE_SECTION_ID === 'materials' && !remote.subjects.length ? defaultSubjects : remote.subjects);
+        setSubjects(normalizeRemoteSubjects(remote.subjects, ACTIVE_SECTION_ID === 'materials'));
         setPosts(remote.posts); setNotifications(remote.notifications); setCloudIssue(migrationIssue);
       } catch (error) {
         if (!active) return;
@@ -307,7 +319,7 @@ export default function App() {
         try { remote = await persistSharedState(migrated); }
         catch (error) { remote = migrated; migrationIssue = `تعذر نقل الملفات المحلية إلى المخزن المشترك: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`; }
       }
-      const synced = { ...remote, subjects: ACTIVE_SECTION_ID === 'materials' && !remote.subjects.length ? defaultSubjects : remote.subjects };
+      const synced = { ...remote, subjects: normalizeRemoteSubjects(remote.subjects, ACTIVE_SECTION_ID === 'materials') };
       if (!migrationIssue) { try { localStorage.setItem('materials-hub.migrated', '1'); } catch {} } legacyStateRef.current = synced; latestStateRef.current = synced;
       cacheLocalState(synced);
       setSubjects(synced.subjects); setPosts(synced.posts); setNotifications(synced.notifications);
