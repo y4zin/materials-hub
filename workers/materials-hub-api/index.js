@@ -456,6 +456,13 @@ async function handlePortalSections(request, env) {
     try {
       await env.DB.prepare('INSERT INTO site_sections (id, name, description, image_url, state_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, name, description, imageUrl, JSON.stringify(EMPTY_STATE), now).run();
       if (isEmbeddedImage) await env.DB.prepare('INSERT INTO section_images (section_id, image_data, updated_at) VALUES (?1, ?2, ?3)').bind(id, image, now).run();
+      // ينسخ القسم الجديد توكن البوت المحفوظ في قسم المواد، بينما تبقى القناة/المجموعة فارغة.
+      try {
+        const sourceTelegram = await env.DB.prepare('SELECT bot_token_encrypted FROM telegram_settings WHERE id = 1 LIMIT 1').first();
+        if (sourceTelegram?.bot_token_encrypted) {
+          await env.DB.prepare('INSERT INTO section_telegram_settings (section_id, bot_token_encrypted, chat_id, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(section_id) DO NOTHING').bind(id, sourceTelegram.bot_token_encrypted, '', now).run();
+        }
+      } catch { /* إذا لم يضبط المسؤول توكن المواد بعد، سيظهر الحقل عند إعداد القسم */ }
     } catch { return errorResponse('هذا القسم موجود مسبقًا أو بياناته غير صالحة.', 409, request); }
     return json({ ok: true, section: { id, name, description, image_url: image } }, 201, request);
   }
